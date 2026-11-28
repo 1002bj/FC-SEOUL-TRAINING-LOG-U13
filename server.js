@@ -41,7 +41,12 @@ const GAS_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbz_20iWlLdSBxGhu
 // ============================================================================
 const SERVER_CACHE_FILE = '/tmp/fcseoul_server_cache.json';
 const SEED_CACHE_FILE = path.join(__dirname, 'server_seed_cache.json');
-const CIRCUIT_COOLDOWN_MS = 60 * 1000; // 60 seconds cooldown when quota exceeded
+const UPLOADS_DB_DIR = path.join(__dirname, 'uploads_db');
+try {
+  if (!fs.existsSync(UPLOADS_DB_DIR)) fs.mkdirSync(UPLOADS_DB_DIR, { recursive: true });
+} catch (e) {}
+
+const CIRCUIT_COOLDOWN_MS = 120 * 1000; // 120 seconds cooldown when quota exceeded
 const FIRESTORE_OP_TIMEOUT_MS = 2800; // Fast 2.8s timeout to prevent infinite hang
 
 const circuitBreaker = {
@@ -53,7 +58,6 @@ const circuitBreaker = {
     if (Date.now() - this.openedAt > CIRCUIT_COOLDOWN_MS) {
       this.isOpen = false;
       this.reason = '';
-      console.log('[CircuitBreaker] Cooldown elapsed. Half-open: allowing Firestore retry.');
       return false;
     }
     return true;
@@ -85,7 +89,7 @@ function isQuotaOrTimeoutError(err) {
 
 function fsOp(promise, timeoutMs = FIRESTORE_OP_TIMEOUT_MS) {
   if (circuitBreaker.check()) {
-    return Promise.reject(new Error('FIRESTORE_CIRCUIT_OPEN: Quota exceeded fallback active'));
+    return Promise.reject(new Error('FIRESTORE_CIRCUIT_OPEN: Dedicated Server DB active'));
   }
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -110,7 +114,7 @@ function fsOp(promise, timeoutMs = FIRESTORE_OP_TIMEOUT_MS) {
   });
 }
 
-// Persistent Server Cache
+// Persistent Server DB Engine (In-Memory + Disk Seed Cache + uploads_db)
 const serverCache = {
   users: {},
   entries: {},
@@ -122,6 +126,64 @@ const serverCache = {
   lastListUsersAt: 0,
   gasSeeded: false
 };
+
+function sanitizeFileId(fileId) {
+  return String(fileId || '').replace(/[^a-zA-Z0-9_.-]/g, '_');
+}
+
+function getSavedFileFromDisk(fileId) {
+  if (!fileId) return null;
+  if (serverCache.files[fileId]) return serverCache.files[fileId];
+  const safeId = sanitizeFileId(fileId);
+  const filePath = path.join(UPLOADS_DB_DIR, `${safeId}.json`);
+  try {
+    if (fs.existsSync(filePath)) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+      serverCache.files[fileId] = parsed;
+      return parsed;
+    }
+  } catch (e) {
+    console.warn('[UploadsDB] Failed reading file:', fileId, e.message);
+  }
+  return null;
+}
+
+function saveUploadedFileToDisk(fileId, fileRecord) {
+  if (!fileId || !fileRecord) return;
+  serverCache.files[fileId] = fileRecord;
+  try {
+    if (!fs.existsSync(UPLOADS_DB_DIR)) fs.mkdirSync(UPLOADS_DB_DIR, { recursive: true });
+    const safeId = sanitizeFileId(fileId);
+    fs.writeFileSync(path.join(UPLOADS_DB_DIR, `${safeId}.json`), JSON.stringify(fileRecord), 'utf-8');
+  } catch (e) {
+    console.warn('[UploadsDB] Failed writing file:', fileId, e.message);
+  }
+}
+
+function extractDataUrlToApiFile(value, prefix = 'img') {
+  if (!value || typeof value !== 'string' || !value.startsWith('data:')) return value;
+  const fileId = `${prefix}_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+  const mimeMatch = value.match(/^data:([^;]+);/);
+  const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+  const fileRecord = {
+    fileId,
+    filename: `${fileId}.${mimeType.includes('png') ? 'png' : 'jpg'}`,
+    mimeType,
+    data: value,
+    createdAt: new Date().toISOString()
+  };
+  saveUploadedFileToDisk(fileId, fileRecord);
+  mirrorWriteToFirestore(setDoc(doc(db, 'files', fileId), fileRecord));
+  return `/api/files/${fileId}`;
+}
+
+function mirrorWriteToFirestore(opPromise) {
+  if (circuitBreaker.check()) {
+    if (opPromise && typeof opPromise.catch === 'function') opPromise.catch(() => {});
+    return;
+  }
+  fsOp(opPromise, 3000).catch(() => {});
+}
 
 function loadServerCacheFromDisk() {
   for (const filePath of [SEED_CACHE_FILE, SERVER_CACHE_FILE]) {
@@ -135,15 +197,30 @@ function loadServerCacheFromDisk() {
           if (parsed.diaries) serverCache.diaries = { ...serverCache.diaries, ...parsed.diaries };
           if (parsed.matchEvaluations) serverCache.matchEvaluations = { ...serverCache.matchEvaluations, ...parsed.matchEvaluations };
           if (parsed.bugReports) serverCache.bugReports = { ...serverCache.bugReports, ...parsed.bugReports };
-          if (parsed.files) serverCache.files = { ...serverCache.files, ...parsed.files };
         }
       }
     } catch (e) {
       console.warn('[ServerCache] Failed to load disk cache:', e.message);
     }
   }
+  // Ensure any lingering data: URIs in diaries are extracted to uploads_db
+  let extracted = false;
+  Object.values(serverCache.diaries).forEach(d => {
+    if (d && d.photoUrl && typeof d.photoUrl === 'string' && d.photoUrl.startsWith('data:')) {
+      const fid = 'diary_img_' + sanitizeFileId(d.diaryId || Date.now());
+      saveUploadedFileToDisk(fid, {
+        fileId: fid,
+        filename: `${fid}.jpg`,
+        mimeType: 'image/jpeg',
+        data: d.photoUrl,
+        createdAt: d.createdAt || new Date().toISOString()
+      });
+      d.photoUrl = `/api/files/${fid}`;
+      extracted = true;
+    }
+  });
+  if (extracted) persistServerCacheToDisk();
 }
-loadServerCacheFromDisk();
 
 let saveCacheTimer = null;
 function persistServerCacheToDisk() {
@@ -164,8 +241,9 @@ function persistServerCacheToDisk() {
     } catch (e) {
       console.warn('[ServerCache] Failed to write disk cache:', e.message);
     }
-  }, 500);
+  }, 300);
 }
+loadServerCacheFromDisk();
 
 let gasSeedPromise = null;
 async function ensureServerCacheSeeded() {
@@ -382,9 +460,37 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
-// Health check endpoint for /api
+// Health check endpoints for /api and Dedicated Server DB Engine /api/pdp
 app.get('/api', (req, res) => {
-  res.json({ ok: true, status: 'online', circuitOpen: circuitBreaker.isOpen, time: new Date().toISOString() });
+  res.json({
+    ok: true,
+    status: 'online',
+    engine: 'pdp-server-db',
+    unlimited: true,
+    stats: {
+      users: Object.keys(serverCache.users).length,
+      entries: Object.keys(serverCache.entries).length,
+      diaries: Object.keys(serverCache.diaries).length,
+      matchEvaluations: Object.keys(serverCache.matchEvaluations).length
+    },
+    time: new Date().toISOString()
+  });
+});
+
+app.get('/api/pdp', (req, res) => {
+  res.json({
+    ok: true,
+    status: 'online',
+    engine: 'pdp-server-db',
+    unlimited: true,
+    stats: {
+      users: Object.keys(serverCache.users).length,
+      entries: Object.keys(serverCache.entries).length,
+      diaries: Object.keys(serverCache.diaries).length,
+      matchEvaluations: Object.keys(serverCache.matchEvaluations).length
+    },
+    time: new Date().toISOString()
+  });
 });
 
 // Static file serving
@@ -401,7 +507,12 @@ app.use(express.static(__dirname, {
 // Verify Firestore database connection & pre-warm cache on startup
 async function initDatabase() {
   try {
-    console.log('[Firebase] Connected successfully to Firestore database:', firebaseConfig.firestoreDatabaseId);
+    console.log('[PDP-ServerDB] Dedicated Server DB ready:', {
+      users: Object.keys(serverCache.users).length,
+      entries: Object.keys(serverCache.entries).length,
+      diaries: Object.keys(serverCache.diaries).length,
+      matches: Object.keys(serverCache.matchEvaluations).length
+    });
     await ensureServerCacheSeeded();
   } catch (err) {
     console.warn('[Firebase] Database connection notice:', err.message);
@@ -409,7 +520,7 @@ async function initDatabase() {
 }
 initDatabase().catch(err => console.warn('[Firebase init warning]', err));
 
-// File retrieval endpoint for uploaded photos / videos (with cache & circuit breaker)
+// File retrieval endpoint for uploaded photos / videos (Disk uploads_db FIRST -> Firestore fallback)
 app.get('/api/files/:id', async (req, res) => {
   const fileId = req.params.id;
   const sendFileData = (data) => {
@@ -420,14 +531,16 @@ app.get('/api/files/:id', async (req, res) => {
       const mime = meta.match(/:(.*?);/)?.[1] || data.mimeType || 'application/octet-stream';
       const imgBuffer = Buffer.from(base64Data, 'base64');
       res.setHeader('Content-Type', mime);
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Cache-Control', 'public, max-age=604800');
+      res.setHeader('Access-Control-Allow-Origin', '*');
       return res.send(imgBuffer);
     }
     return res.status(400).send('Invalid file format');
   };
 
-  if (serverCache.files[fileId]) {
-    return sendFileData(serverCache.files[fileId]);
+  const cachedFile = getSavedFileFromDisk(fileId);
+  if (cachedFile) {
+    return sendFileData(cachedFile);
   }
 
   try {
@@ -436,15 +549,78 @@ app.get('/api/files/:id', async (req, res) => {
       return res.status(404).send('File not found');
     }
     const data = fileDoc.data();
-    serverCache.files[fileId] = data;
+    saveUploadedFileToDisk(fileId, data);
     return sendFileData(data);
   } catch (err) {
-    if (serverCache.files[fileId]) {
-      return sendFileData(serverCache.files[fileId]);
-    }
-    console.error('File retrieval error:', err.message);
-    res.status(500).send('Error retrieving file');
+    const retryDisk = getSavedFileFromDisk(fileId);
+    if (retryDisk) return sendFileData(retryDisk);
+    return res.status(404).send('File unavailable');
   }
+});
+
+// Google Drive image proxy + permanent disk cache (/api/drive-img/:id)
+// Ensures every coach & player PC/mobile loads Drive photos cleanly without Google cookie/rate-limit failures
+app.get('/api/drive-img/:id', async (req, res) => {
+  const rawId = String(req.params.id || '').trim();
+  if (!rawId || rawId.length > 200) return res.status(400).send('Invalid ID');
+
+  const safeId = sanitizeFileId(rawId);
+  const binPath = path.join(UPLOADS_DB_DIR, `gdrive_${safeId}.bin`);
+  const metaPath = path.join(UPLOADS_DB_DIR, `gdrive_${safeId}.meta.json`);
+
+  try {
+    if (fs.existsSync(binPath) && fs.existsSync(metaPath)) {
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+      const buf = fs.readFileSync(binPath);
+      if (buf && buf.length > 0) {
+        res.setHeader('Content-Type', meta.contentType || 'image/jpeg');
+        res.setHeader('Cache-Control', 'public, max-age=604800');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        return res.send(buf);
+      }
+    }
+  } catch (e) {}
+
+  const candidateUrls = [
+    `https://drive.google.com/thumbnail?id=${encodeURIComponent(rawId)}&sz=w1200`,
+    `https://lh3.googleusercontent.com/d/${encodeURIComponent(rawId)}=s1200`,
+    `https://drive.google.com/uc?export=view&id=${encodeURIComponent(rawId)}`
+  ];
+
+  for (const targetUrl of candidateUrls) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 7000);
+      const upstream = await fetch(targetUrl, {
+        redirect: 'follow',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; FCSeoulPDP/1.0)',
+          'Accept': 'image/*,*/*;q=0.8'
+        },
+        signal: ctrl.signal
+      });
+      clearTimeout(t);
+      const ctype = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (upstream.ok && ctype.startsWith('image/')) {
+        const arrBuf = await upstream.arrayBuffer();
+        const buf = Buffer.from(arrBuf);
+        if (buf.length > 100) {
+          try {
+            if (!fs.existsSync(UPLOADS_DB_DIR)) fs.mkdirSync(UPLOADS_DB_DIR, { recursive: true });
+            fs.writeFileSync(binPath, buf);
+            fs.writeFileSync(metaPath, JSON.stringify({ contentType: ctype, cachedAt: new Date().toISOString() }), 'utf-8');
+          } catch (we) {}
+          res.setHeader('Content-Type', ctype);
+          res.setHeader('Cache-Control', 'public, max-age=604800');
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          return res.send(buf);
+        }
+      }
+    } catch (fe) {}
+  }
+
+  // Fallback redirect if upstream fetch failed temporarily
+  return res.redirect(302, `https://drive.google.com/thumbnail?id=${encodeURIComponent(rawId)}&sz=w1000`);
 });
 
 function sanitizeUserForClient(u) {
@@ -475,13 +651,13 @@ function getAllDataFromServerCache() {
     if (copy.date) copy.date = formatDateKST(copy.date);
     return copy;
   });
-  return { ok: true, users, entries, matches, diaries, _fromCache: circuitBreaker.isOpen };
+  return { ok: true, users, entries, matches, diaries, _engine: 'pdp-server-db', _unlimited: true };
 }
 
-// Main API Handler for all applet actions
+// Main API Handler for Dedicated Unlimited Server DB Engine (/api/pdp/* & /api)
 async function handleApiRequest(req, res) {
   const payload = req.body || {};
-  const action = payload.action;
+  const action = payload.action || (req.params && req.params.action) || '';
 
   try {
     switch (action) {
@@ -496,30 +672,16 @@ async function handleApiRequest(req, res) {
           return res.json({ ok: false, error: '이미 사용 중인 아이디입니다.' });
         }
 
-        let isFirst = Object.keys(serverCache.users).length === 0;
-        if (!circuitBreaker.check()) {
-          try {
-            const userRef = doc(db, 'users', id);
-            const userSnap = await fsOp(getDoc(userRef));
-            if (userSnap.exists()) {
-              serverCache.users[id] = userSnap.data();
-              return res.json({ ok: false, error: '이미 사용 중인 아이디입니다.' });
-            }
-            const usersSnap = await fsOp(getDocs(query(collection(db, 'users'), limit(1))));
-            isFirst = usersSnap.empty;
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-
+        const isFirst = Object.keys(serverCache.users).length === 0;
         const isAdmin = isFirst && role === 'coach';
         const granted = isFirst || false;
+        const safePhoto = extractDataUrlToApiFile(photo || '', `user_${sanitizeFileId(id)}`);
         const newUser = {
           id,
           pw,
           name,
           role: role || 'player',
-          photo: photo || '',
+          photo: safePhoto,
           granted,
           isAdmin,
           isSynced: true,
@@ -528,49 +690,41 @@ async function handleApiRequest(req, res) {
 
         serverCache.users[id] = newUser;
         persistServerCacheToDisk();
+        mirrorWriteToFirestore(setDoc(doc(db, 'users', id), newUser));
 
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(setDoc(doc(db, 'users', id), newUser));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-
-        return res.json({ ok: true, _fromCache: circuitBreaker.isOpen });
+        return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
-      // 2. 로그인 (임시 비밀번호 1234 완전 차단, 실제 가입/구글 시트 비밀번호만 허용)
+      // 2. 로그인 (전용 서버 DB 최우선 -> 미일치 시 Firestore/GAS 대조)
       case 'login': {
         const { id, pw } = payload;
         if (!id || !pw) {
           return res.json({ ok: false, error: '아이디와 비밀번호를 입력해주세요.' });
         }
 
-        let user = null;
-        const userRef = doc(db, 'users', id);
-
-        if (!circuitBreaker.check()) {
-          try {
-            const userSnap = await fsOp(getDoc(userRef));
-            if (userSnap.exists()) {
-              user = userSnap.data();
-              serverCache.users[id] = user;
-              persistServerCacheToDisk();
-            }
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-
-        if (!user) {
-          await ensureServerCacheSeeded();
-          user = serverCache.users[id] || null;
-        }
+        await ensureServerCacheSeeded();
+        let user = serverCache.users[id] || null;
 
         let isValid = false;
         if (user && user.isSynced && user.pw && user.pw === pw) {
           isValid = true;
+        }
+
+        // 서버 캐시에 없거나 미동기화된 경우에만 Firestore 단건 조회 (할당량 절약)
+        if (!isValid && !circuitBreaker.check()) {
+          try {
+            const userSnap = await fsOp(getDoc(doc(db, 'users', id)), 2500);
+            if (userSnap.exists()) {
+              user = userSnap.data();
+              serverCache.users[id] = user;
+              persistServerCacheToDisk();
+              if (user.isSynced && user.pw && user.pw === pw) {
+                isValid = true;
+              }
+            }
+          } catch (e) {
+            if (!isQuotaOrTimeoutError(e)) throw e;
+          }
         }
 
         // DB에 동기화되지 않았거나 비밀번호가 일치하지 않거나 캐시에 없는 경우 구글 시트(GAS) 대조
@@ -621,38 +775,20 @@ async function handleApiRequest(req, res) {
         return res.json({
           ok: true,
           user: sanitizeUserForClient(user),
-          _fromCache: circuitBreaker.isOpen
+          _engine: 'pdp-server-db'
         });
       }
 
-      // 3. 아이디 찾기
+      // 3. 아이디 찾기 (전용 서버 DB 우선 -> 미발견 시 GAS 대조)
       case 'findId': {
         const { name } = payload;
         if (!name) return res.json({ ok: false, error: '이름을 입력해주세요.' });
+        await ensureServerCacheSeeded();
+
         const ids = [];
-
-        if (!circuitBreaker.check()) {
-          try {
-            const q = query(collection(db, 'users'), where('name', '==', name));
-            const qSnap = await fsOp(getDocs(q));
-            qSnap.forEach(d => {
-              const u = d.data();
-              if (u && u.id) {
-                serverCache.users[u.id] = u;
-                ids.push(u.id);
-              }
-            });
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-
-        if (ids.length === 0) {
-          await ensureServerCacheSeeded();
-          Object.values(serverCache.users).forEach(u => {
-            if (u && u.name === name && !ids.includes(u.id)) ids.push(u.id);
-          });
-        }
+        Object.values(serverCache.users).forEach(u => {
+          if (u && u.name === name && !ids.includes(u.id)) ids.push(u.id);
+        });
 
         if (ids.length === 0) {
           try {
@@ -663,25 +799,25 @@ async function handleApiRequest(req, res) {
             });
             const gasData = await gasRes.json();
             if (gasData && gasData.ok && Array.isArray(gasData.ids)) {
-              return res.json({ ok: true, ids: gasData.ids });
+              return res.json({ ok: true, ids: gasData.ids, _engine: 'pdp-server-db' });
             }
           } catch (e) {}
           return res.json({ ok: false, error: '해당 이름으로 가입된 아이디를 찾을 수 없습니다.' });
         }
 
-        return res.json({ ok: true, ids });
+        return res.json({ ok: true, ids, _engine: 'pdp-server-db' });
       }
 
       // 4. 비밀번호 재설정
       case 'resetPw': {
         const { id, name, newPw } = payload;
         if (!id || !name || !newPw) return res.json({ ok: false, error: '모든 항목을 입력해주세요.' });
-        const userRef = doc(db, 'users', id);
+        await ensureServerCacheSeeded();
         let user = serverCache.users[id] || null;
 
-        if (!circuitBreaker.check()) {
+        if (!user && !circuitBreaker.check()) {
           try {
-            const userSnap = await fsOp(getDoc(userRef));
+            const userSnap = await fsOp(getDoc(doc(db, 'users', id)));
             if (userSnap.exists()) {
               user = userSnap.data();
               serverCache.users[id] = user;
@@ -691,10 +827,6 @@ async function handleApiRequest(req, res) {
           }
         }
 
-        if (!user) {
-          await ensureServerCacheSeeded();
-          user = serverCache.users[id] || null;
-        }
         if (!user) {
           return res.json({ ok: false, error: '아이디가 존재하지 않습니다.' });
         }
@@ -706,14 +838,7 @@ async function handleApiRequest(req, res) {
         user.isSynced = true;
         serverCache.users[id] = user;
         persistServerCacheToDisk();
-
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(updateDoc(userRef, { pw: newPw, isSynced: true }));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
+        mirrorWriteToFirestore(updateDoc(doc(db, 'users', id), { pw: newPw, isSynced: true }));
 
         try {
           fetch(GAS_WEBAPP_URL, {
@@ -723,34 +848,16 @@ async function handleApiRequest(req, res) {
           }).catch(() => {});
         } catch (e) {}
 
-        return res.json({ ok: true, _fromCache: circuitBreaker.isOpen });
+        return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
-      // 5. 사용자 목록 조회
+      // 5. 사용자 목록 조회 (전용 서버 DB 즉시 응답 - 0 Firestore 읽기)
       case 'listUsers': {
-        const now = Date.now();
-        if (!circuitBreaker.check() && (now - serverCache.lastListUsersAt > 10000 || Object.keys(serverCache.users).length === 0)) {
-          try {
-            const snap = await fsOp(getDocs(collection(db, 'users')));
-            const nextUsers = {};
-            snap.forEach(d => {
-              const u = d.data();
-              if (u && u.id) nextUsers[u.id] = u;
-            });
-            serverCache.users = nextUsers;
-            serverCache.lastListUsersAt = now;
-            persistServerCacheToDisk();
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-
         if (Object.keys(serverCache.users).length === 0) {
           await ensureServerCacheSeeded();
         }
-
         const users = Object.values(serverCache.users).map(sanitizeUserForClient);
-        return res.json({ ok: true, users, _fromCache: circuitBreaker.isOpen });
+        return res.json({ ok: true, users, _engine: 'pdp-server-db', _unlimited: true });
       }
 
       // 6. 가입 승인 및 역할 지정
@@ -761,14 +868,8 @@ async function handleApiRequest(req, res) {
           serverCache.users[targetId].granted = true;
           persistServerCacheToDisk();
         }
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(updateDoc(doc(db, 'users', targetId), { role, granted: true }));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, _fromCache: circuitBreaker.isOpen });
+        mirrorWriteToFirestore(updateDoc(doc(db, 'users', targetId), { role, granted: true }));
+        return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
       // 7. 권한 부여/회수
@@ -778,32 +879,21 @@ async function handleApiRequest(req, res) {
           serverCache.users[targetId].granted = granted;
           persistServerCacheToDisk();
         }
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(updateDoc(doc(db, 'users', targetId), { granted }));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, _fromCache: circuitBreaker.isOpen });
+        mirrorWriteToFirestore(updateDoc(doc(db, 'users', targetId), { granted }));
+        return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
       // 7-1. 사용자 프로필 사진 수정
       case 'updateUserPhoto': {
         const { userId, photo } = payload;
         if (!userId) return res.json({ ok: false, error: '사용자 ID가 필요합니다.' });
+        const safePhoto = extractDataUrlToApiFile(photo || '', `user_${sanitizeFileId(userId)}`);
         if (serverCache.users[userId]) {
-          serverCache.users[userId].photo = photo || '';
+          serverCache.users[userId].photo = safePhoto;
           persistServerCacheToDisk();
         }
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(updateDoc(doc(db, 'users', userId), { photo: photo || '' }));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, _fromCache: circuitBreaker.isOpen });
+        mirrorWriteToFirestore(updateDoc(doc(db, 'users', userId), { photo: safePhoto }));
+        return res.json({ ok: true, photo: safePhoto, _engine: 'pdp-server-db' });
       }
 
       // 8. 계정 삭제
@@ -824,91 +914,53 @@ async function handleApiRequest(req, res) {
         persistServerCacheToDisk();
 
         if (!circuitBreaker.check()) {
-          try {
-            await fsOp(deleteDoc(doc(db, 'users', targetId)));
-            if (deleteEntries) {
-              const eq = query(collection(db, 'entries'), where('playerId', '==', targetId));
-              const eSnap = await fsOp(getDocs(eq));
-              await Promise.all(eSnap.docs.map(d => fsOp(deleteDoc(d.ref))));
-
-              const dq = query(collection(db, 'diaries'), where('playerId', '==', targetId));
-              const dSnap = await fsOp(getDocs(dq));
-              await Promise.all(dSnap.docs.map(d => fsOp(deleteDoc(d.ref))));
-
-              const mq = query(collection(db, 'matchEvaluations'), where('playerId', '==', targetId));
-              const mSnap = await fsOp(getDocs(mq));
-              await Promise.all(mSnap.docs.map(d => fsOp(deleteDoc(d.ref))));
-            }
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
+          (async () => {
+            try {
+              await fsOp(deleteDoc(doc(db, 'users', targetId)));
+              if (deleteEntries) {
+                const eq = query(collection(db, 'entries'), where('playerId', '==', targetId));
+                const eSnap = await fsOp(getDocs(eq));
+                await Promise.all(eSnap.docs.map(d => fsOp(deleteDoc(d.ref))));
+                const dq = query(collection(db, 'diaries'), where('playerId', '==', targetId));
+                const dSnap = await fsOp(getDocs(dq));
+                await Promise.all(dSnap.docs.map(d => fsOp(deleteDoc(d.ref))));
+                const mq = query(collection(db, 'matchEvaluations'), where('playerId', '==', targetId));
+                const mSnap = await fsOp(getDocs(mq));
+                await Promise.all(mSnap.docs.map(d => fsOp(deleteDoc(d.ref))));
+              }
+            } catch (e) {}
+          })();
         }
-        return res.json({ ok: true, _fromCache: circuitBreaker.isOpen });
+        return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
-      // 9. 주기화 일지 목록
+      // 9. 주기화 일지 목록 (전용 서버 DB 즉시 응답)
       case 'listEntries': {
         const { playerId, type } = payload;
-        if (!circuitBreaker.check()) {
-          try {
-            let q;
-            if (type) {
-              q = query(collection(db, 'entries'), where('playerId', '==', playerId), where('type', '==', type));
-            } else {
-              q = query(collection(db, 'entries'), where('playerId', '==', playerId));
-            }
-            const snap = await fsOp(getDocs(q));
-            const entries = [];
-            snap.forEach(d => {
-              const item = d.data();
-              if (item && item.entryId) {
-                if (item.weekStartDate) item.weekStartDate = formatDateKST(item.weekStartDate);
-                serverCache.entries[item.entryId] = item;
-                entries.push(item);
-              }
-            });
-            persistServerCacheToDisk();
-            return res.json({ ok: true, entries });
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
+        if (Object.keys(serverCache.entries).length === 0) {
+          await ensureServerCacheSeeded();
         }
-
-        await ensureServerCacheSeeded();
-        const entries = Object.values(serverCache.entries).filter(e => {
-          if (!e || e.playerId !== playerId) return false;
-          if (type && e.type !== type) return false;
-          return true;
-        });
-        return res.json({ ok: true, entries, _fromCache: true });
+        const entries = Object.values(serverCache.entries)
+          .filter(e => {
+            if (!e || e.playerId !== playerId) return false;
+            if (type && e.type !== type) return false;
+            return true;
+          })
+          .map(e => ({ ...e, weekStartDate: e.weekStartDate ? formatDateKST(e.weekStartDate) : '' }));
+        return res.json({ ok: true, entries, _engine: 'pdp-server-db', _unlimited: true });
       }
 
-      // 10. 특정 주기화 일지 조회
+      // 10. 특정 주기화 일지 조회 (전용 서버 DB 즉시 응답)
       case 'getEntry': {
         const { entryId } = payload;
-        if (!circuitBreaker.check()) {
-          try {
-            const ref = doc(db, 'entries', entryId);
-            const snap = await fsOp(getDoc(ref));
-            if (snap.exists()) {
-              const data = snap.data();
-              serverCache.entries[entryId] = data;
-              persistServerCacheToDisk();
-              return res.json({ ok: true, entry: data });
-            } else if (!serverCache.entries[entryId]) {
-              return res.json({ ok: false, error: '일지를 찾을 수 없습니다.' });
-            }
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
+        if (Object.keys(serverCache.entries).length === 0) {
+          await ensureServerCacheSeeded();
         }
-
-        await ensureServerCacheSeeded();
         const cached = serverCache.entries[entryId];
         if (!cached) {
           return res.json({ ok: false, error: '일지를 찾을 수 없습니다.' });
         }
-        return res.json({ ok: true, entry: cached, _fromCache: true });
+        return res.json({ ok: true, entry: cached, _engine: 'pdp-server-db', _unlimited: true });
       }
 
       // 11. 주기화 일지 저장
@@ -921,15 +973,8 @@ async function handleApiRequest(req, res) {
         entry.updatedAt = new Date().toISOString();
         serverCache.entries[entry.entryId] = entry;
         persistServerCacheToDisk();
-
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(setDoc(doc(db, 'entries', entry.entryId), entry));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, entryId: entry.entryId, _fromCache: circuitBreaker.isOpen });
+        mirrorWriteToFirestore(setDoc(doc(db, 'entries', entry.entryId), entry));
+        return res.json({ ok: true, entryId: entry.entryId, _engine: 'pdp-server-db' });
       }
 
       // 12. 주기화 일지 삭제
@@ -937,15 +982,8 @@ async function handleApiRequest(req, res) {
         const { entryId } = payload;
         delete serverCache.entries[entryId];
         persistServerCacheToDisk();
-
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(deleteDoc(doc(db, 'entries', entryId)));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, _fromCache: circuitBreaker.isOpen });
+        mirrorWriteToFirestore(deleteDoc(doc(db, 'entries', entryId)));
+        return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
       // 12-1. 주기화 일지 정보(이름, 시작일, 유형) 단건 수정 및 이동
@@ -961,15 +999,8 @@ async function handleApiRequest(req, res) {
           Object.assign(serverCache.entries[entryId], updates);
           persistServerCacheToDisk();
         }
-
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(setDoc(doc(db, 'entries', entryId), updates, { merge: true }));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, _fromCache: circuitBreaker.isOpen });
+        mirrorWriteToFirestore(setDoc(doc(db, 'entries', entryId), updates, { merge: true }));
+        return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
       // 12-2. 파편화된 주기화 일지 하나로 묶기 (일괄 날짜/바퀴명/유형 통일)
@@ -987,18 +1018,10 @@ async function handleApiRequest(req, res) {
           if (serverCache.entries[id]) {
             Object.assign(serverCache.entries[id], updates);
           }
+          mirrorWriteToFirestore(setDoc(doc(db, 'entries', id), updates, { merge: true }));
         });
         persistServerCacheToDisk();
-
-        if (!circuitBreaker.check()) {
-          try {
-            const promises = entryIds.map(id => fsOp(setDoc(doc(db, 'entries', id), updates, { merge: true })));
-            await Promise.all(promises);
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, count: entryIds.length, _fromCache: circuitBreaker.isOpen });
+        return res.json({ ok: true, count: entryIds.length, _engine: 'pdp-server-db' });
       }
 
       // 12-3. 경기 평가 일괄 수정 및 하나로 묶기 (경기명/일자 통일)
@@ -1016,43 +1039,15 @@ async function handleApiRequest(req, res) {
           if (serverCache.matchEvaluations[id]) {
             Object.assign(serverCache.matchEvaluations[id], updates);
           }
+          mirrorWriteToFirestore(setDoc(doc(db, 'matchEvaluations', id), updates, { merge: true }));
         });
         persistServerCacheToDisk();
-
-        if (!circuitBreaker.check()) {
-          try {
-            const promises = matchIds.map(id => fsOp(setDoc(doc(db, 'matchEvaluations', id), updates, { merge: true })));
-            await Promise.all(promises);
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, count: matchIds.length, _fromCache: circuitBreaker.isOpen });
+        return res.json({ ok: true, count: matchIds.length, _engine: 'pdp-server-db' });
       }
 
-      // 13. 포토 일지 목록
+      // 13. 포토 일지 목록 (전용 서버 DB 최우선 즉시 응답 -> 0 Firestore 읽기)
       case 'listDiary': {
         const { playerId } = payload;
-        if (!circuitBreaker.check()) {
-          try {
-            const q = query(collection(db, 'diaries'), where('playerId', '==', playerId));
-            const snap = await fsOp(getDocs(q));
-            const diary = [];
-            snap.forEach(d => {
-              const item = d.data();
-              if (item) {
-                if (item.date) item.date = formatDateKST(item.date);
-                if (item.diaryId) serverCache.diaries[item.diaryId] = item;
-                diary.push(item);
-              }
-            });
-            persistServerCacheToDisk();
-            return res.json({ ok: true, diary });
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-
         if (Object.keys(serverCache.diaries).length === 0) {
           await ensureServerCacheSeeded();
         }
@@ -1091,34 +1086,28 @@ async function handleApiRequest(req, res) {
             }
           } catch (e) {}
         }
-        return res.json({ ok: true, diary, _fromCache: true });
+        return res.json({ ok: true, diary, _engine: 'pdp-server-db', _unlimited: true });
       }
 
-      // 14. 포토 일지 저장
+      // 14. 포토 일지 저장 (base64 사진은 자동으로 uploads_db에 영구 저장)
       case 'saveDiary': {
         const { playerId, playerName, date, photoUrl, memo } = payload;
         const cleanDate = formatDateKST(date);
         const diaryId = `diary_${playerId}_${cleanDate}_${Date.now()}`;
+        const safePhotoUrl = extractDataUrlToApiFile(photoUrl || '', `diary_img_${sanitizeFileId(diaryId)}`);
         const diaryData = {
           diaryId,
           playerId,
           playerName,
           date: cleanDate,
-          photoUrl: photoUrl || '',
+          photoUrl: safePhotoUrl,
           memo: memo || '',
           createdAt: new Date().toISOString()
         };
         serverCache.diaries[diaryId] = diaryData;
         persistServerCacheToDisk();
-
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(setDoc(doc(db, 'diaries', diaryId), diaryData));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, diaryId, _fromCache: circuitBreaker.isOpen });
+        mirrorWriteToFirestore(setDoc(doc(db, 'diaries', diaryId), diaryData));
+        return res.json({ ok: true, diaryId, photoUrl: safePhotoUrl, _engine: 'pdp-server-db' });
       }
 
       // 15. 포토 일지 메모 수정
@@ -1128,14 +1117,8 @@ async function handleApiRequest(req, res) {
           serverCache.diaries[diaryId].memo = memo;
           persistServerCacheToDisk();
         }
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(updateDoc(doc(db, 'diaries', diaryId), { memo }));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, _fromCache: circuitBreaker.isOpen });
+        mirrorWriteToFirestore(updateDoc(doc(db, 'diaries', diaryId), { memo }));
+        return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
       // 16. 포토 일지 삭제
@@ -1143,56 +1126,22 @@ async function handleApiRequest(req, res) {
         const { diaryId } = payload;
         delete serverCache.diaries[diaryId];
         persistServerCacheToDisk();
-
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(deleteDoc(doc(db, 'diaries', diaryId)));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, _fromCache: circuitBreaker.isOpen });
+        mirrorWriteToFirestore(deleteDoc(doc(db, 'diaries', diaryId)));
+        return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
-      // 17. 경기 평가 목록 조회 (선수는 본인 것만, 지도자는 전체 또는 선택한 선수 조회)
+      // 17. 경기 평가 목록 조회 (전용 서버 DB 최우선 즉시 응답, 선수는 본인 것만/지도자는 전체 또는 선택한 선수)
       case 'listMatchEvaluations': {
         const { playerId, requesterId, requesterRole } = payload;
         const reqUser = requesterId ? serverCache.users[requesterId] : null;
         const isRequesterPlayer = requesterRole === 'player' || (reqUser && reqUser.role === 'player');
         const effectivePlayerId = isRequesterPlayer ? (requesterId || playerId) : (playerId || '');
 
-        if (!circuitBreaker.check()) {
-          try {
-            const q = effectivePlayerId
-              ? query(collection(db, 'matchEvaluations'), where('playerId', '==', effectivePlayerId))
-              : query(collection(db, 'matchEvaluations'));
-            const snap = await fsOp(getDocs(q));
-            const matches = [];
-            snap.forEach(d => {
-              const item = d.data();
-              if (item) {
-                const mid = item.matchId || item.id || d.id;
-                item.matchId = mid;
-                item.id = mid;
-                if (item.matchDate) item.matchDate = formatDateKST(item.matchDate);
-                serverCache.matchEvaluations[mid] = item;
-                if (!effectivePlayerId || item.playerId === effectivePlayerId) {
-                  matches.push(item);
-                }
-              }
-            });
-            persistServerCacheToDisk();
-            matches.sort((a, b) => new Date(b.matchDate || b.createdAt || 0) - new Date(a.matchDate || a.createdAt || 0));
-            return res.json({ ok: true, matches });
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-
         const matches = Object.values(serverCache.matchEvaluations)
           .filter(m => m && (!effectivePlayerId || m.playerId === effectivePlayerId))
+          .map(m => ({ ...m, matchDate: m.matchDate ? formatDateKST(m.matchDate) : '' }))
           .sort((a, b) => new Date(b.matchDate || b.createdAt || 0) - new Date(a.matchDate || a.createdAt || 0));
-        return res.json({ ok: true, matches, _fromCache: true });
+        return res.json({ ok: true, matches, _engine: 'pdp-server-db', _unlimited: true });
       }
 
       // 18. 경기 평가 저장 (신규 등록 및 지도자/선수 수정 지원)
@@ -1212,15 +1161,8 @@ async function handleApiRequest(req, res) {
 
         serverCache.matchEvaluations[match.matchId] = match;
         persistServerCacheToDisk();
-
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(setDoc(doc(db, 'matchEvaluations', match.matchId), match, { merge: true }));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, matchId: match.matchId, _fromCache: circuitBreaker.isOpen });
+        mirrorWriteToFirestore(setDoc(doc(db, 'matchEvaluations', match.matchId), match, { merge: true }));
+        return res.json({ ok: true, matchId: match.matchId, _engine: 'pdp-server-db' });
       }
 
       // 19. 경기 평가 삭제
@@ -1228,101 +1170,15 @@ async function handleApiRequest(req, res) {
         const { matchId } = payload;
         delete serverCache.matchEvaluations[matchId];
         persistServerCacheToDisk();
-
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(deleteDoc(doc(db, 'matchEvaluations', matchId)));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, _fromCache: circuitBreaker.isOpen });
+        mirrorWriteToFirestore(deleteDoc(doc(db, 'matchEvaluations', matchId)));
+        return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
-      // 20. 전체 대시보드 데이터 조회 (TTL 중복 조회 방지 + 서킷 브레이커 + 캐시 폴백)
+      // 20. 전체 대시보드 데이터 조회 (전용 서버 DB 즉시 응답 - 0 Firestore 읽기)
       case 'getAllData': {
-        const now = Date.now();
-        const hasCachedUsers = Object.keys(serverCache.users).length > 0;
-        const hasCachedMatches = Object.keys(serverCache.matchEvaluations).length > 0;
-        const hasCachedDiaries = Object.keys(serverCache.diaries).length > 0;
-
-        if (!circuitBreaker.check() && (!hasCachedUsers || !hasCachedMatches || now - serverCache.lastGetAllAt > 60000)) {
-          try {
-            // 1순위: 구글 시트 백업에 없는 경기 평가(matchEvaluations)부터 최우선 단발 조회
-            const matchesRes = await Promise.allSettled([
-              fsOp(getDocs(collection(db, 'matchEvaluations')), 2800)
-            ]);
-            if (matchesRes[0].status === 'fulfilled') {
-              const nextMatches = { ...serverCache.matchEvaluations };
-              matchesRes[0].value.forEach(d => {
-                const item = d.data();
-                if (item) {
-                  const mid = item.matchId || item.id || d.id;
-                  item.matchId = mid;
-                  item.id = mid;
-                  if (item.matchDate) item.matchDate = formatDateKST(item.matchDate);
-                  nextMatches[mid] = item;
-                }
-              });
-              serverCache.matchEvaluations = nextMatches;
-              persistServerCacheToDisk();
-            } else if (isQuotaOrTimeoutError(matchesRes[0].reason)) {
-              throw matchesRes[0].reason;
-            }
-
-            // 2순위: users 및 entries 단발 조회 (623건에 달하는 diaries는 이미 캐시되어 있으면 불필요한 대량 읽기 생략)
-            const tasks = [
-              fsOp(getDocs(collection(db, 'users')), 2800),
-              fsOp(getDocs(collection(db, 'entries')), 2800)
-            ];
-            if (!hasCachedDiaries) {
-              tasks.push(fsOp(getDocs(collection(db, 'diaries')), 3200));
-            }
-            const [usersSettled, entriesSettled, diariesSettled] = await Promise.allSettled(tasks);
-
-            if (usersSettled && usersSettled.status === 'fulfilled') {
-              const nextUsers = { ...serverCache.users };
-              usersSettled.value.forEach(d => {
-                const u = d.data();
-                if (u && u.id) nextUsers[u.id] = u;
-              });
-              serverCache.users = nextUsers;
-              serverCache.lastListUsersAt = now;
-            }
-            if (entriesSettled && entriesSettled.status === 'fulfilled') {
-              const nextEntries = { ...serverCache.entries };
-              entriesSettled.value.forEach(d => {
-                const item = d.data();
-                if (item && item.entryId) {
-                  if (item.weekStartDate) item.weekStartDate = formatDateKST(item.weekStartDate);
-                  nextEntries[item.entryId] = item;
-                }
-              });
-              serverCache.entries = nextEntries;
-            }
-            if (diariesSettled && diariesSettled.status === 'fulfilled') {
-              const nextDiaries = { ...serverCache.diaries };
-              diariesSettled.value.forEach(d => {
-                const item = d.data();
-                if (item && item.diaryId) {
-                  if (item.date) item.date = formatDateKST(item.date);
-                  nextDiaries[item.diaryId] = item;
-                }
-              });
-              serverCache.diaries = nextDiaries;
-            }
-
-            serverCache.lastGetAllAt = now;
-            persistServerCacheToDisk();
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-
         if (Object.keys(serverCache.users).length === 0 || Object.keys(serverCache.diaries).length === 0) {
           await ensureServerCacheSeeded();
         }
-
         return res.json(getAllDataFromServerCache());
       }
 
@@ -1358,39 +1214,17 @@ async function handleApiRequest(req, res) {
 
         serverCache.bugReports[reportId] = reportData;
         persistServerCacheToDisk();
-
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(setDoc(doc(db, 'bugReports', reportId), reportData));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, report: reportData, _fromCache: circuitBreaker.isOpen });
+        mirrorWriteToFirestore(setDoc(doc(db, 'bugReports', reportId), reportData));
+        return res.json({ ok: true, report: reportData, _engine: 'pdp-server-db' });
       }
 
-      // 22. 오류 제보 목록 조회 (관리자는 전체, 일반 선수는 본인 것만)
+      // 22. 오류 제보 목록 조회 (전용 서버 DB 즉시 응답)
       case 'listBugReports': {
         const { requesterId, isAdmin } = payload;
-        if (!circuitBreaker.check()) {
-          try {
-            const reportsSnap = await fsOp(getDocs(collection(db, 'bugReports')));
-            const nextReports = {};
-            reportsSnap.forEach(d => {
-              const r = d.data();
-              if (r && r.id) nextReports[r.id] = r;
-            });
-            serverCache.bugReports = nextReports;
-            persistServerCacheToDisk();
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-
         const reports = Object.values(serverCache.bugReports)
           .filter(r => r && (isAdmin || r.userId === requesterId))
           .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
-        return res.json({ ok: true, reports, _fromCache: circuitBreaker.isOpen });
+        return res.json({ ok: true, reports, _engine: 'pdp-server-db' });
       }
 
       // 23. 오류 제보 답변 등록/수정 (관리자 전용)
@@ -1416,14 +1250,8 @@ async function handleApiRequest(req, res) {
           Object.assign(serverCache.bugReports[reportId], updates);
           persistServerCacheToDisk();
         }
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(updateDoc(doc(db, 'bugReports', reportId), updates));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, adminReply, adminReplyDate: dateStr, _fromCache: circuitBreaker.isOpen });
+        mirrorWriteToFirestore(updateDoc(doc(db, 'bugReports', reportId), updates));
+        return res.json({ ok: true, adminReply, adminReplyDate: dateStr, _engine: 'pdp-server-db' });
       }
 
       // 24. 오류 제보 삭제 (관리자 전용)
@@ -1432,18 +1260,11 @@ async function handleApiRequest(req, res) {
         if (!reportId) return res.json({ ok: false, error: '제보 ID가 필요합니다.' });
         delete serverCache.bugReports[reportId];
         persistServerCacheToDisk();
-
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(deleteDoc(doc(db, 'bugReports', reportId)));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-          }
-        }
-        return res.json({ ok: true, _fromCache: circuitBreaker.isOpen });
+        mirrorWriteToFirestore(deleteDoc(doc(db, 'bugReports', reportId)));
+        return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
-      // 25. 파일 / 사진 / 동영상 업로드
+      // 25. 파일 / 사진 / 동영상 업로드 (전용 서버 uploads_db 디스크에 즉시 영구 저장)
       case 'uploadFile': {
         const fileContent = payload.base64 || payload.fileData || payload.data;
         const fname = payload.filename || payload.fileName || 'file';
@@ -1457,21 +1278,14 @@ async function handleApiRequest(req, res) {
           data: fileContent,
           createdAt: new Date().toISOString()
         };
-        serverCache.files[fileId] = fileRecord;
+        saveUploadedFileToDisk(fileId, fileRecord);
+        mirrorWriteToFirestore(setDoc(doc(db, 'files', fileId), fileRecord));
 
-        if (!circuitBreaker.check()) {
-          try {
-            await fsOp(setDoc(doc(db, 'files', fileId), fileRecord));
-          } catch (e) {
-            if (!isQuotaOrTimeoutError(e)) throw e;
-            // Quota exceeded 시에도 클라이언트/서버에서 즉시 표시 가능하도록 base64 또는 캐시 URL 반환
-          }
-        }
         const viewUrl = `/api/files/${fileId}`;
-        return res.json({ ok: true, viewUrl, directUrl: viewUrl, fileUrl: viewUrl, _fromCache: circuitBreaker.isOpen });
+        return res.json({ ok: true, viewUrl, directUrl: viewUrl, fileUrl: viewUrl, _engine: 'pdp-server-db' });
       }
 
-      // 19. 구글 스프레드시트 데이터 안전하게 Firebase로 가져오기 (마이그레이션)
+      // 26. 구글 스프레드시트 데이터 가져오기 (마이그레이션)
       case 'importFromGoogleSheets': {
         const { sheetUrl } = payload;
         if (!sheetUrl) return res.json({ ok: false, error: '구글 스프레드시트 웹앱 URL을 입력해주세요.' });
@@ -1506,11 +1320,7 @@ async function handleApiRequest(req, res) {
                   importedAt: new Date().toISOString()
                 };
                 serverCache.users[String(u.id)] = userObj;
-                if (!circuitBreaker.check()) {
-                  try {
-                    await fsOp(setDoc(doc(db, 'users', String(u.id)), userObj, { merge: true }));
-                  } catch (e) {}
-                }
+                mirrorWriteToFirestore(setDoc(doc(db, 'users', String(u.id)), userObj, { merge: true }));
                 userCount++;
               }
             }
@@ -1522,11 +1332,7 @@ async function handleApiRequest(req, res) {
               e.entryId = entryId;
               e.importedAt = new Date().toISOString();
               serverCache.entries[entryId] = e;
-              if (!circuitBreaker.check()) {
-                try {
-                  await fsOp(setDoc(doc(db, 'entries', entryId), e, { merge: true }));
-                } catch (err) {}
-              }
+              mirrorWriteToFirestore(setDoc(doc(db, 'entries', entryId), e, { merge: true }));
               entryCount++;
             }
           }
@@ -1550,11 +1356,7 @@ async function handleApiRequest(req, res) {
                       if (d.date) d.date = cleanDate;
                       d.importedAt = new Date().toISOString();
                       serverCache.diaries[diaryId] = d;
-                      if (!circuitBreaker.check()) {
-                        try {
-                          await fsOp(setDoc(doc(db, 'diaries', diaryId), d, { merge: true }));
-                        } catch (err) {}
-                      }
+                      mirrorWriteToFirestore(setDoc(doc(db, 'diaries', diaryId), d, { merge: true }));
                       diaryCount++;
                     }
                   }
@@ -1571,7 +1373,8 @@ async function handleApiRequest(req, res) {
             message: `성공적으로 데이터를 가져왔습니다. (선수/지도자: ${userCount}명, 훈련일지: ${entryCount}건, 포토일지: ${diaryCount}건)`,
             userCount,
             entryCount,
-            diaryCount
+            diaryCount,
+            _engine: 'pdp-server-db'
           });
         } catch (fetchErr) {
           return res.json({ ok: false, error: '구글 스프레드시트 통신 실패: ' + fetchErr.message });
@@ -1591,14 +1394,16 @@ async function handleApiRequest(req, res) {
       }
       if (action === 'listUsers') {
         await ensureServerCacheSeeded();
-        return res.json({ ok: true, users: Object.values(serverCache.users).map(sanitizeUserForClient), _fromCache: true });
+        return res.json({ ok: true, users: Object.values(serverCache.users).map(sanitizeUserForClient), _engine: 'pdp-server-db' });
       }
     }
     return res.status(500).json({ ok: false, error: err.message || '서버 처리 중 오류가 발생했습니다.' });
   }
 }
 
-// Bind API handler to /api as well as fallback POST paths
+// Dedicated Unlimited Server DB Engine endpoints (/api/pdp & /api/pdp/:action) + legacy /api
+app.post('/api/pdp', handleApiRequest);
+app.post('/api/pdp/:action', handleApiRequest);
 app.post('/api', handleApiRequest);
 app.post('/', handleApiRequest);
 app.post('/__cookie_check.html', handleApiRequest);

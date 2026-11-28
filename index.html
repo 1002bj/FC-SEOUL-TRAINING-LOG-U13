@@ -2401,11 +2401,30 @@ function calculateAverages() {
   });
 }
 
+function extractDriveFileId(url) {
+  if (!url || typeof url !== 'string') return '';
+  if (url.includes('drive.google.com')) {
+    const idParam = url.match(/[?&]id=([^&]+)/);
+    if (idParam && idParam[1]) return idParam[1];
+    const pathMatch = url.match(/\/d\/([^/?]+)/);
+    if (pathMatch && pathMatch[1]) return pathMatch[1];
+  }
+  if (url.includes('googleusercontent.com/d/')) {
+    const lhMatch = url.match(/\/d\/([^=/?]+)/);
+    if (lhMatch && lhMatch[1]) return lhMatch[1];
+  }
+  return '';
+}
+
 function getDriveImgUrl(url) {
   if (!url) return '';
-  if (url.includes('drive.google.com') && url.includes('id=')) {
-    let match = url.match(/id=([^&]+)/);
-    if (match && match[1]) return `https://drive.google.com/thumbnail?id=${match[1]}&sz=w1000`;
+  const originPrefix = typeof getPdpOrigin === 'function' ? getPdpOrigin() : '';
+  if (url.startsWith('/api/')) {
+    return originPrefix + url;
+  }
+  const driveId = extractDriveFileId(url);
+  if (driveId) {
+    return `${originPrefix}/api/drive-img/${encodeURIComponent(driveId)}`;
   }
   return url;
 }
@@ -2508,8 +2527,20 @@ function toggleForm(which){
   if(findForm) findForm.style.display = which==='find' ? 'block':'none';
   if(which==='find') document.getElementById('findIdResult').innerText = '';
 }
-const CLOUD_BACKEND_URL = "https://ais-dev-aywb3voaaouyxiutggw5pj-162743634034.asia-northeast1.run.app/api";
-let activeBackendTier = null; // 'local', 'cloud', or 'direct'
+const SHARED_CLOUD_ORIGIN = "https://ais-pre-aywb3voaaouyxiutggw5pj-162743634034.asia-northeast1.run.app";
+const DEV_CLOUD_ORIGIN = "https://ais-dev-aywb3voaaouyxiutggw5pj-162743634034.asia-northeast1.run.app";
+function isStaticHostOrigin() {
+  return window.location.hostname.includes('github.io') ||
+         window.location.protocol === 'file:' ||
+         window.location.hostname.endsWith('.pages.dev') ||
+         window.location.hostname.endsWith('.netlify.app') ||
+         window.location.hostname.endsWith('.web.app');
+}
+function getPdpOrigin() {
+  return isStaticHostOrigin() ? SHARED_CLOUD_ORIGIN : '';
+}
+const CLOUD_BACKEND_URL = SHARED_CLOUD_ORIGIN + "/api/pdp";
+let activeBackendTier = null; // 'pdp-local', 'pdp-cloud', or 'direct'
 
 function postProcessData(data) {
   if (!data) return;
@@ -2531,7 +2562,7 @@ function postProcessData(data) {
 }
 
 function backendUrl(){
-  return activeBackendTier === 'cloud' ? `${CLOUD_BACKEND_URL}?_t=${Date.now()}` : `/api?_t=${Date.now()}`;
+  return activeBackendTier === 'pdp-cloud' ? `${CLOUD_BACKEND_URL}?_t=${Date.now()}` : `/api/pdp?_t=${Date.now()}`;
 }
 
 const READ_ONLY_ACTIONS = new Set([
@@ -2547,7 +2578,7 @@ const WRITE_ACTIONS = new Set([
 ]);
 const inFlightReadRequests = new Map();
 const clientReadCache = new Map();
-const CLIENT_READ_TTL_MS = 15000; // 15초 내 동일 조회 요청 중복 호출 방지
+const CLIENT_READ_TTL_MS = 4000; // 4초 내 동일 조회 중복 호출 방지 (타 기기 실시간 동기화 유지)
 
 function getEntrySnapshotStr(entry) {
   if (!entry) return '';
@@ -2691,57 +2722,48 @@ async function api(payload, silent){
         }
       }
 
-      // Tier 1: Check if already established on Cloud Backend
-      if (activeBackendTier === 'cloud') {
-        try {
-          const data = await requestEndpoint(CLOUD_BACKEND_URL, 6000);
-          if (data && data.ok === false && window.isQuotaOrTimeoutErr && window.isQuotaOrTimeoutErr(data.error)) {
-            const fb = await fallbackToLocal(data.error);
-            if (fb) return fb;
-          }
-          return finalizeSuccess(data);
-        } catch (e) {
-          console.warn('[API] Cloud endpoint error, checking alternatives:', e.message);
-        }
-      }
-
-      // Tier 2: Check current origin /api if not on a known static host
-      const isStaticHost = window.location.hostname.includes('github.io') || 
-                           window.location.protocol === 'file:' || 
-                           window.location.hostname.endsWith('.pages.dev') ||
-                           window.location.hostname.endsWith('.netlify.app') ||
-                           window.location.hostname.endsWith('.web.app');
+      // Tier 1: Dedicated Unlimited Server DB Engine (/api/pdp/:action -> /api)
+      const isStaticHost = isStaticHostOrigin();
+      const pdpLocalUrl = action ? `/api/pdp/${encodeURIComponent(action)}` : '/api/pdp';
 
       if (!isStaticHost && activeBackendTier !== 'direct') {
         try {
-          const data = await requestEndpoint('/api', 6500);
-          activeBackendTier = 'local';
+          const data = await requestEndpoint(pdpLocalUrl, 6500);
+          activeBackendTier = 'pdp-local';
           if (data && data.ok === false && window.isQuotaOrTimeoutErr && window.isQuotaOrTimeoutErr(data.error)) {
             const fb = await fallbackToLocal(data.error);
             if (fb) return fb;
           }
           return finalizeSuccess(data);
         } catch (err) {
-          console.warn('[API] Local /api bypassed:', err.message);
+          try {
+            const data = await requestEndpoint('/api', 5000);
+            activeBackendTier = 'pdp-local';
+            return finalizeSuccess(data);
+          } catch (err2) {
+            console.warn('[API] Local /api/pdp bypassed:', err.message);
+          }
         }
       }
 
-      // Tier 3: Call Cloud Backend URL (always works with full CORS support)
+      // Tier 2: Cloud Dedicated Server DB Engine (Shared Origin / Dev Origin)
       if (activeBackendTier !== 'direct') {
-        try {
-          const data = await requestEndpoint(CLOUD_BACKEND_URL, 5000);
-          activeBackendTier = 'cloud';
-          if (data && data.ok === false && window.isQuotaOrTimeoutErr && window.isQuotaOrTimeoutErr(data.error)) {
-            const fb = await fallbackToLocal(data.error);
-            if (fb) return fb;
+        for (const remoteUrl of [`${SHARED_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`, `${DEV_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`]) {
+          try {
+            const data = await requestEndpoint(remoteUrl, 5500);
+            activeBackendTier = 'pdp-cloud';
+            if (data && data.ok === false && window.isQuotaOrTimeoutErr && window.isQuotaOrTimeoutErr(data.error)) {
+              const fb = await fallbackToLocal(data.error);
+              if (fb) return fb;
+            }
+            return finalizeSuccess(data);
+          } catch (err) {
+            console.warn('[API] Cloud PDP endpoint unreachable:', err.message);
           }
-          return finalizeSuccess(data);
-        } catch (err) {
-          console.warn('[API] Cloud Backend URL unreachable:', err.message);
         }
       }
 
-      // Tier 4: Direct Client Firestore Mode (with Circuit Breaker & LocalStorage Fallback)
+      // Tier 3: Direct Client Firestore Mode (Emergency Fallback Only)
       activeBackendTier = 'direct';
 
       // 서킷 브레이커가 이미 열려 있으면 대기 없이 즉시 로컬 캐시 폴백 반환
@@ -3030,7 +3052,7 @@ function enterApp(){
   document.getElementById('loginScreen').style.display = 'none';
   document.getElementById('appScreen').style.display = 'block';
   const av = document.getElementById('userAvatar');
-  if (currentUser.photo) { av.src = currentUser.photo; av.style.display = 'inline-block'; } else av.style.display = 'none';
+  if (currentUser.photo) { av.src = getDriveImgUrl(currentUser.photo); av.style.display = 'inline-block'; } else av.style.display = 'none';
   if (!currentUser.granted && !currentUser.isAdmin) { showPendingScreen(); return; }
   
   // Show Floating Bug Report Button
