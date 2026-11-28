@@ -690,12 +690,18 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
           <span style="background:#0284c7; color:#ffffff; font-size:10px; font-weight:bold; padding:2px 8px; border-radius:9999px; letter-spacing:0.3px;">업데이트 안내</span>
           <span id="updateBannerDate" style="font-weight:bold; color:#0c4a6e; font-size:12.5px;"></span>
           <span id="updateBannerVersion" style="font-size:11px; color:#0284c7; font-weight:600; background:#e0f2fe; padding:1px 6px; border-radius:4px;"></span>
+          <span id="updateBannerNewBadge" style="display:none; font-size:10.5px; color:#ffffff; font-weight:700; background:#dc2626; padding:1px 7px; border-radius:9999px;">NEW 최신 버전</span>
         </div>
         <ul id="updateBannerList" style="color:#0369a1; font-size:12px; margin:0; padding-left:18px; line-height:1.6;"></ul>
       </div>
-      <button onclick="hideUpdateBanner()" style="font-size:11px; color:#0369a1; background:#ffffff; border:1px solid #bae6fd; padding:5px 12px; border-radius:9999px; display:inline-flex; align-items:center; gap:4px; font-weight:600; cursor:pointer; box-shadow:0 1px 2px rgba(0,0,0,0.03); white-space:nowrap; transition:all 0.15s ease; margin-top:2px;" onmouseover="this.style.background='#e0f2fe'; this.style.color='#0c4a6e';" onmouseout="this.style.background='#ffffff'; this.style.color='#0369a1';">
-        ✕ 7일간 안보기
-      </button>
+      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:2px;">
+        <button id="updateBannerRefreshBtn" onclick="applyAppUpdateReload()" style="display:none; font-size:11px; color:#ffffff; background:#0284c7; border:1px solid #0284c7; padding:5px 12px; border-radius:9999px; align-items:center; gap:4px; font-weight:700; cursor:pointer; box-shadow:0 1px 3px rgba(2,132,199,0.25); white-space:nowrap;">
+          <i class="fa fa-sync-alt"></i> 최신 버전 반영
+        </button>
+        <button onclick="hideUpdateBanner()" style="font-size:11px; color:#0369a1; background:#ffffff; border:1px solid #bae6fd; padding:5px 12px; border-radius:9999px; display:inline-flex; align-items:center; gap:4px; font-weight:600; cursor:pointer; box-shadow:0 1px 2px rgba(0,0,0,0.03); white-space:nowrap; transition:all 0.15s ease;" onmouseover="this.style.background='#e0f2fe'; this.style.color='#0c4a6e';" onmouseout="this.style.background='#ffffff'; this.style.color='#0369a1';">
+          ✕ 7일간 안보기
+        </button>
+      </div>
     </div>
   </div>
 
@@ -6906,6 +6912,31 @@ async function deleteBugReportAction(reportId) {
    ========================================================================== */
 const UPDATES = [
   {
+    id: 'v2.0.1',
+    date: '2026-11-28',
+    changes: [
+      '업데이트 안내 실시간 서버 연동(/api/updates) 및 새 버전 자동 감지·최신화 적용',
+      '브라우저 캐시 무효화 및 미저장 데이터 없을 시 최신 버전 자동 새로고침 지원'
+    ]
+  },
+  {
+    id: 'v2.0.0',
+    date: '2026-11-28',
+    changes: [
+      '횟수 제한 없는 전용 서버 DB 엔진(/api/pdp/*) 최우선 연동 (모든 PC·휴대폰·지도자 계정 실시간 동기화)',
+      '포토 일지·프로필 사진 서버 디스크 영구 저장(/api/files) 및 구글 드라이브 이미지 프록시(/api/drive-img) 적용으로 타 지도자 계정 사진 미표시 해결'
+    ]
+  },
+  {
+    id: 'v1.8.0',
+    date: '2026-11-18',
+    changes: [
+      '경기 평가 권한 분리 (선수는 본인 경기만, 지도자는 전체/선택 선수 경기 조회) 및 좌측 선수 선택 연동',
+      '실시간 리스너(onSnapshot) 제거, 실제 수정 시에만 저장 및 할당량 초과 방지 서킷 브레이커 적용',
+      '업데이트 안내 배너 하단 고정 배치 적용'
+    ]
+  },
+  {
     id: 'v1.7.2',
     date: '2026-09-29',
     changes: [
@@ -6994,39 +7025,124 @@ const UPDATES = [
   }
 ];
 
-function initUpdateBanner() {
-  if (!UPDATES || !UPDATES.length) return;
-  const latestUpdate = UPDATES[0];
+const CLIENT_APP_VERSION = UPDATES[0]?.id || 'v2.0.1';
+let currentDisplayedUpdateId = CLIENT_APP_VERSION;
+let initialServerBuildTime = null;
+let lastUpdateCheckAt = 0;
+let updateWatchStarted = false;
+let autoReloadScheduled = false;
+
+function renderUpdateBannerItem(updateItem, hasNewerServerBuild = false) {
+  if (!updateItem) return;
+  currentDisplayedUpdateId = updateItem.id || CLIENT_APP_VERSION;
   const banner = document.getElementById('updateBanner');
   if (!banner) return;
 
-  // 버전별 '7일간 안보기' 만료 일시 확인
-  const hiddenUntil = localStorage.getItem(`hide_update_${latestUpdate.id}`);
-  if (hiddenUntil) {
-    const expiry = parseInt(hiddenUntil, 10);
-    if (Date.now() < expiry) {
-      banner.style.display = 'none';
-      return;
-    }
-  }
+  const hiddenUntil = localStorage.getItem(`hide_update_${currentDisplayedUpdateId}`);
+  const isHidden = hiddenUntil && Date.now() < parseInt(hiddenUntil, 10);
 
-  // 최신 업데이트 내용 렌더링
   const dateEl = document.getElementById('updateBannerDate');
   const verEl = document.getElementById('updateBannerVersion');
   const listEl = document.getElementById('updateBannerList');
-  if (dateEl) dateEl.innerText = latestUpdate.date;
-  if (verEl) verEl.innerText = latestUpdate.id;
+  const refreshBtn = document.getElementById('updateBannerRefreshBtn');
+  const newBadge = document.getElementById('updateBannerNewBadge');
+
+  if (dateEl) dateEl.innerText = updateItem.date || '';
+  if (verEl) verEl.innerText = updateItem.id || '';
   if (listEl) {
-    listEl.innerHTML = (latestUpdate.changes || []).map(item => `<li>${item}</li>`).join('');
+    listEl.innerHTML = (updateItem.changes || []).map(item => `<li>${item}</li>`).join('');
   }
-  banner.style.display = 'block';
+  if (refreshBtn) {
+    refreshBtn.style.display = hasNewerServerBuild ? 'inline-flex' : 'none';
+  }
+  if (newBadge) {
+    newBadge.style.display = hasNewerServerBuild ? 'inline-block' : 'none';
+  }
+
+  // 새 버전이 배포된 경우 기존 숨김 여부와 무관하게 즉시 노출
+  if (hasNewerServerBuild || !isHidden) {
+    banner.style.display = 'block';
+  } else {
+    banner.style.display = 'none';
+  }
+}
+
+function applyAppUpdateReload() {
+  try {
+    clientReadCache.clear();
+  } catch (e) {}
+  const url = new URL(window.location.href);
+  url.searchParams.set('_v', Date.now().toString());
+  window.location.replace(url.toString());
+}
+
+async function checkServerForUpdates(force = false) {
+  const now = Date.now();
+  if (!force && now - lastUpdateCheckAt < 20000) return;
+  lastUpdateCheckAt = now;
+
+  const originPrefix = typeof getPdpOrigin === 'function' ? getPdpOrigin() : '';
+  const endpoints = [
+    `${originPrefix}/api/updates?_t=${now}`,
+    `${SHARED_CLOUD_ORIGIN}/api/updates?_t=${now}`
+  ];
+
+  for (const ep of endpoints) {
+    try {
+      const ctrl = new AbortController();
+      const tid = setTimeout(() => ctrl.abort(), 3500);
+      const res = await fetch(ep, { cache: 'no-store', signal: ctrl.signal });
+      clearTimeout(tid);
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (!data || !data.ok || !data.latestUpdate) continue;
+
+      if (initialServerBuildTime === null && data.buildTime) {
+        initialServerBuildTime = data.buildTime;
+      }
+
+      const serverLatest = data.latestUpdate;
+      const versionChanged = serverLatest.id && serverLatest.id !== CLIENT_APP_VERSION;
+      const buildChanged = initialServerBuildTime !== null && data.buildTime && data.buildTime !== initialServerBuildTime;
+      const hasNewer = Boolean(versionChanged || buildChanged);
+
+      renderUpdateBannerItem(serverLatest, hasNewer);
+
+      // 서버에 새 업데이트가 올라왔고 현재 편집 중인 미저장 내용이 없다면 자동으로 최신 버전 반영
+      if (hasNewer && !autoReloadScheduled) {
+        const hasUnsaved = typeof isEntryDirty !== 'undefined' && isEntryDirty && typeof markEntryDirtyIfChanged === 'function' && markEntryDirtyIfChanged();
+        if (!hasUnsaved) {
+          autoReloadScheduled = true;
+          uiToast(`새 업데이트(${serverLatest.id})가 감지되어 최신 버전으로 자동 새로고침합니다.`, 'info');
+          setTimeout(() => applyAppUpdateReload(), 2200);
+        } else {
+          uiToast(`새 업데이트(${serverLatest.id})가 있습니다. 작업 저장 후 하단 [최신 버전 반영]을 눌러주세요.`, 'info');
+        }
+      }
+      return;
+    } catch (e) {}
+  }
+}
+
+function initUpdateBanner() {
+  if (!UPDATES || !UPDATES.length) return;
+  renderUpdateBannerItem(UPDATES[0], false);
+  checkServerForUpdates(true);
+
+  if (!updateWatchStarted) {
+    updateWatchStarted = true;
+    setInterval(() => checkServerForUpdates(false), 2 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') checkServerForUpdates(false);
+    });
+    window.addEventListener('focus', () => checkServerForUpdates(false));
+  }
 }
 
 function hideUpdateBanner() {
-  if (!UPDATES || !UPDATES.length) return;
-  const latestUpdate = UPDATES[0];
+  const targetId = currentDisplayedUpdateId || (UPDATES && UPDATES[0]?.id) || CLIENT_APP_VERSION;
   const hideDuration = 7 * 24 * 60 * 60 * 1000; // 7일 (밀리초)
-  localStorage.setItem(`hide_update_${latestUpdate.id}`, (Date.now() + hideDuration).toString());
+  localStorage.setItem(`hide_update_${targetId}`, (Date.now() + hideDuration).toString());
   const banner = document.getElementById('updateBanner');
   if (banner) banner.style.display = 'none';
   uiToast('공지 배너를 7일간 숨깁니다.');

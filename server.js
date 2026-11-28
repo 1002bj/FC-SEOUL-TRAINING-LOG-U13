@@ -460,13 +460,56 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
-// Health check endpoints for /api and Dedicated Server DB Engine /api/pdp
+// Dynamic Update Manifest (auto-synced with index.html UPDATES + file mtime)
+let cachedManifest = null;
+let cachedIndexMtime = 0;
+function getServerUpdateManifest() {
+  const indexPath = path.join(__dirname, 'index.html');
+  try {
+    const stat = fs.statSync(indexPath);
+    if (cachedManifest && stat.mtimeMs === cachedIndexMtime) {
+      return cachedManifest;
+    }
+    const html = fs.readFileSync(indexPath, 'utf-8');
+    const match = html.match(/const UPDATES = (\[[\s\S]*?\n\]);/);
+    let updates = [];
+    if (match && match[1]) {
+      updates = Function('"use strict"; return (' + match[1] + ');')();
+    }
+    const latestUpdate = Array.isArray(updates) && updates.length > 0 ? updates[0] : {
+      id: 'v2.0.0',
+      date: formatDateKST(new Date()),
+      changes: ['최신 시스템 업데이트 적용']
+    };
+    cachedIndexMtime = stat.mtimeMs;
+    cachedManifest = {
+      appVersion: latestUpdate.id,
+      buildTime: Math.round(stat.mtimeMs),
+      latestUpdate,
+      updates: Array.isArray(updates) ? updates : [latestUpdate]
+    };
+    return cachedManifest;
+  } catch (e) {
+    return {
+      appVersion: 'v2.0.0',
+      buildTime: Date.now(),
+      latestUpdate: { id: 'v2.0.0', date: formatDateKST(new Date()), changes: ['최신 시스템 업데이트 적용'] },
+      updates: []
+    };
+  }
+}
+
+// Health check & Update Manifest endpoints for /api, /api/pdp, /api/updates
 app.get('/api', (req, res) => {
+  const manifest = getServerUpdateManifest();
   res.json({
     ok: true,
     status: 'online',
     engine: 'pdp-server-db',
     unlimited: true,
+    appVersion: manifest.appVersion,
+    buildTime: manifest.buildTime,
+    latestUpdate: manifest.latestUpdate,
     stats: {
       users: Object.keys(serverCache.users).length,
       entries: Object.keys(serverCache.entries).length,
@@ -478,17 +521,30 @@ app.get('/api', (req, res) => {
 });
 
 app.get('/api/pdp', (req, res) => {
+  const manifest = getServerUpdateManifest();
   res.json({
     ok: true,
     status: 'online',
     engine: 'pdp-server-db',
     unlimited: true,
+    appVersion: manifest.appVersion,
+    buildTime: manifest.buildTime,
+    latestUpdate: manifest.latestUpdate,
     stats: {
       users: Object.keys(serverCache.users).length,
       entries: Object.keys(serverCache.entries).length,
       diaries: Object.keys(serverCache.diaries).length,
       matchEvaluations: Object.keys(serverCache.matchEvaluations).length
     },
+    time: new Date().toISOString()
+  });
+});
+
+app.get('/api/updates', (req, res) => {
+  const manifest = getServerUpdateManifest();
+  res.json({
+    ok: true,
+    ...manifest,
     time: new Date().toISOString()
   });
 });
@@ -1381,6 +1437,11 @@ async function handleApiRequest(req, res) {
         }
       }
 
+      case 'getUpdates': {
+        const manifest = getServerUpdateManifest();
+        return res.json({ ok: true, ...manifest });
+      }
+
       default:
         return res.status(400).json({ ok: false, error: `알 수 없는 액션입니다: ${action}` });
     }
@@ -1420,8 +1481,11 @@ app.all('/api*', (req, res) => {
   res.status(404).json({ ok: false, error: `API 엔드포인트를 찾을 수 없습니다: ${req.method} ${req.originalUrl}` });
 });
 
-// SPA fallback to index.html for page routes
+// SPA fallback to index.html for page routes (always no-store so updates take effect immediately)
 app.get('*', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 
