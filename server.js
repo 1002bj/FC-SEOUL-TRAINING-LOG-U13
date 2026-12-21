@@ -1,7 +1,6 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
-import { exec } from 'child_process';
 import { fileURLToPath } from 'url';
 import { initializeApp } from 'firebase/app';
 import {
@@ -368,76 +367,6 @@ function formatDateKST(isoString) {
   }
   return isoString;
 }
-
-// Ensure Nginx directly routes /api to bypass any auth bridge redirects and worker caching
-function setupNginxApiBypass() {
-  try {
-    function patchNginxFile(filePath, isTemplate) {
-      if (!fs.existsSync(filePath)) return false;
-      let content = fs.readFileSync(filePath, 'utf-8');
-      let changed = false;
-      if (!content.includes('worker_shutdown_timeout')) {
-        content = content.replace('worker_processes auto;', 'worker_processes auto;\nworker_shutdown_timeout 2s;');
-        changed = true;
-      }
-      if (!content.includes('location /api {')) {
-        const defaultPortVar = isTemplate ? '${DEFAULT_APP_PORT}' : '3000';
-        const hostHeaderVar = isTemplate ? '${PROXY_FORWARDED_HOST_HEADER}' : '$host';
-        const apiBlock = `
-        # Direct proxy for API requests bypassing auth bridge checks
-        location /api {
-            proxy_pass http://localhost:${defaultPortVar};
-            proxy_set_header Host localhost:${defaultPortVar};
-            proxy_set_header X-Forwarded-Host ${hostHeaderVar};
-            proxy_set_header X-Real-IP $remote_addr;
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-            proxy_set_header X-Forwarded-Proto $scheme;
-            proxy_buffering off;
-        }
-`;
-        content = content.replace('# Serve the app for all other paths.', apiBlock + '\n        # Serve the app for all other paths.');
-        changed = true;
-      }
-      if (changed) {
-        fs.writeFileSync(filePath, content);
-        return true;
-      }
-      return false;
-    }
-
-    const confPatched = patchNginxFile('/etc/nginx/nginx.conf', false);
-    patchNginxFile('/etc/nginx/nginx.conf.template', true);
-
-    const luaPath = '/etc/nginx/user_auth_verification.lua';
-    let luaPatched = false;
-    if (fs.existsSync(luaPath)) {
-      let luaContent = fs.readFileSync(luaPath, 'utf-8');
-      if (!luaContent.includes('string.sub(ngx.var.uri, 1, 5) == "/api/"')) {
-        luaContent = luaContent.replace(
-          'if ngx.var.host == "localhost" then\n  return\nend',
-          'if ngx.var.host == "localhost" then\n  return\nend\n\nif string.sub(ngx.var.uri, 1, 5) == "/api/" or ngx.var.uri == "/api" then\n  return\nend'
-        );
-        fs.writeFileSync(luaPath, luaContent);
-        luaPatched = true;
-      }
-    }
-
-    if (confPatched || luaPatched) {
-      exec('nginx -s reload', (err) => {
-        if (!err) console.log('[Nginx] Configured direct /api route.');
-        setTimeout(() => {
-          exec('pkill -9 -f "shutting down" || true');
-        }, 1500);
-      });
-    } else {
-      // Clean up any zombie or lingering workers from previous reloads
-      exec('pkill -9 -f "shutting down" || true');
-    }
-  } catch (e) {
-    console.warn('[Nginx setup notice]', e.message);
-  }
-}
-setupNginxApiBypass();
 
 const app = express();
 const PORT = 3000;
