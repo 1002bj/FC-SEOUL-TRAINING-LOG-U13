@@ -1620,7 +1620,7 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import { 
-  getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, 
+  getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, 
   collection, getDocs, query, where, limit, setLogLevel
 } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 
@@ -1727,6 +1727,209 @@ function fsClientOp(promise, ms = CLIENT_FS_TIMEOUT_MS) {
       reject(err);
     });
   });
+}
+
+const clientVerifiedSessions = new Map();
+const CLIENT_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+function sanitizeClientUser(u) {
+  const isArchived = u && u.archived === true;
+  const cohort = String((u && u.cohort) || '2026').trim() || '2026';
+  return {
+    id: u.id,
+    name: u.name,
+    role: u.role || 'player',
+    photo: u.photo || '',
+    granted: u.granted || false,
+    isAdmin: u.isAdmin || false,
+    cohort,
+    archived: isArchived,
+    archivedYear: isArchived ? String(u.archivedYear || cohort) : String((u && u.archivedYear) || ''),
+    archivedAt: (u && u.archivedAt) || '',
+    memo: String((u && u.memo) || ''),
+    position: String((u && u.position) || '')
+  };
+}
+
+function sanitizeAdminUser(u) {
+  return {
+    ...sanitizeClientUser(u),
+    pw: (u && u.pw) || '',
+    hasPw: Boolean(u && u.pw && u.isSynced)
+  };
+}
+
+function isValidClientUserId(id) {
+  return typeof id === 'string' && /^[a-zA-Z0-9._@-]{2,64}$/.test(id);
+}
+
+function issueClientSession(user) {
+  const now = Date.now();
+  for (const [k, v] of clientVerifiedSessions.entries()) {
+    if (!v || now - v.createdAt > CLIENT_SESSION_TTL_MS) {
+      clientVerifiedSessions.delete(k);
+    }
+  }
+  const token = 'csess_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 12);
+  clientVerifiedSessions.set(token, {
+    userId: String(user.id),
+    role: user.role || 'player',
+    isAdmin: user.isAdmin === true,
+    createdAt: now
+  });
+  return token;
+}
+
+function getClientSession() {
+  const tok = typeof window.currentSessionToken === 'string' ? window.currentSessionToken.trim() : '';
+  if (!tok) return null;
+  const info = clientVerifiedSessions.get(tok);
+  if (!info) return null;
+  if (Date.now() - info.createdAt > CLIENT_SESSION_TTL_MS) {
+    clientVerifiedSessions.delete(tok);
+    return null;
+  }
+  return { token: tok, ...info };
+}
+
+function requireLocalAdminSession(usersMap) {
+  const sess = getClientSession();
+  if (!sess || sess.isAdmin !== true) {
+    return {
+      ok: false,
+      code: 'AUTH_REQUIRED',
+      error: '관리자 인증이 필요합니다. 관리자 비밀번호를 다시 확인해주세요.'
+    };
+  }
+  const adminUser = usersMap && usersMap[sess.userId];
+  if (!adminUser || adminUser.isAdmin !== true) {
+    return {
+      ok: false,
+      code: 'AUTH_REQUIRED',
+      error: '관리자 권한이 확인되지 않았습니다. 다시 인증해주세요.'
+    };
+  }
+  return null;
+}
+
+async function requireClientAdminSession() {
+  const sess = getClientSession();
+  if (!sess || sess.isAdmin !== true) {
+    return {
+      ok: false,
+      code: 'AUTH_REQUIRED',
+      error: '관리자 인증이 필요합니다. 관리자 비밀번호를 다시 확인해주세요.'
+    };
+  }
+  const adminSnap = await fsClientOp(getDoc(doc(db, 'users', sess.userId)));
+  if (!adminSnap.exists() || adminSnap.data()?.isAdmin !== true) {
+    return {
+      ok: false,
+      code: 'AUTH_REQUIRED',
+      error: '관리자 권한이 확인되지 않았습니다. 다시 인증해주세요.'
+    };
+  }
+  return null;
+}
+
+function migrateLocalStoreUserId(store, oldId, newId, updatedUserObj) {
+  const finalId = newId || oldId;
+  const user = { ...(store.mem.users[oldId] || {}), ...(updatedUserObj || {}), id: finalId };
+  if (finalId !== oldId) {
+    delete store.mem.users[oldId];
+    for (const [, info] of clientVerifiedSessions.entries()) {
+      if (info && info.userId === oldId) info.userId = finalId;
+    }
+  }
+  store.mem.users[finalId] = user;
+  store.save('users');
+
+  const finalName = user.name || '';
+  let entriesChanged = false;
+  Object.values(store.mem.entries).forEach(e => {
+    if (!e || e.playerId !== oldId) return;
+    e.playerId = finalId;
+    if (finalName) e.playerName = finalName;
+    entriesChanged = true;
+  });
+  if (entriesChanged) store.save('entries');
+
+  let diariesChanged = false;
+  Object.values(store.mem.diaries).forEach(d => {
+    if (!d || d.playerId !== oldId) return;
+    d.playerId = finalId;
+    if (finalName) d.playerName = finalName;
+    diariesChanged = true;
+  });
+  if (diariesChanged) store.save('diaries');
+
+  let matchesChanged = false;
+  Object.values(store.mem.matches).forEach(m => {
+    if (!m || m.playerId !== oldId) return;
+    m.playerId = finalId;
+    if (finalName) m.playerName = finalName;
+    matchesChanged = true;
+  });
+  if (matchesChanged) store.save('matches');
+
+  let reportsChanged = false;
+  Object.values(store.mem.bugReports).forEach(r => {
+    if (!r || r.userId !== oldId) return;
+    r.userId = finalId;
+    if (finalName) r.userName = finalName;
+    reportsChanged = true;
+  });
+  if (reportsChanged) store.save('bugReports');
+
+  return user;
+}
+
+async function migrateClientUserInFirestore(oldId, newId, userData) {
+  const finalId = newId || oldId;
+  const finalName = userData.name || '';
+  const cleanUser = { ...userData, id: finalId };
+  delete cleanUser.originSchool;
+  delete cleanUser.fatherPhone;
+  delete cleanUser.motherPhone;
+
+  await fsClientOp(setDoc(doc(db, 'users', finalId), cleanUser, { merge: true }), 4500);
+  if (finalId === oldId) {
+    await fsClientOp(updateDoc(doc(db, 'users', finalId), {
+      originSchool: deleteField(),
+      fatherPhone: deleteField(),
+      motherPhone: deleteField()
+    }), 4500).catch(() => {});
+  } else {
+    await fsClientOp(deleteDoc(doc(db, 'users', oldId)), 4500);
+  }
+
+  if (finalId !== oldId || finalName) {
+    const [eSnap, dSnap, mSnap, rSnap] = await Promise.all([
+      fsClientOp(getDocs(query(collection(db, 'entries'), where('playerId', '==', oldId))), 4500),
+      fsClientOp(getDocs(query(collection(db, 'diaries'), where('playerId', '==', oldId))), 4500),
+      fsClientOp(getDocs(query(collection(db, 'matchEvaluations'), where('playerId', '==', oldId))), 4500),
+      fsClientOp(getDocs(query(collection(db, 'bugReports'), where('userId', '==', oldId))), 4500)
+    ]);
+
+    const writeOps = [];
+    eSnap.forEach(docSnap => {
+      writeOps.push(fsClientOp(updateDoc(docSnap.ref, { playerId: finalId, playerName: finalName }), 4500));
+    });
+    dSnap.forEach(docSnap => {
+      writeOps.push(fsClientOp(updateDoc(docSnap.ref, { playerId: finalId, playerName: finalName }), 4500));
+    });
+    mSnap.forEach(docSnap => {
+      writeOps.push(fsClientOp(updateDoc(docSnap.ref, { playerId: finalId, playerName: finalName }), 4500));
+    });
+    rSnap.forEach(docSnap => {
+      writeOps.push(fsClientOp(updateDoc(docSnap.ref, { userId: finalId, userName: finalName }), 4500));
+    });
+    if (writeOps.length > 0) {
+      await Promise.all(writeOps);
+    }
+  }
+
+  return migrateLocalStoreUserId(window.fcLocalStore, oldId, finalId, cleanUser);
 }
 
 // LocalStorage Fallback Store (tj_local_cache_*)
@@ -1884,6 +2087,7 @@ window.fcLocalStore = {
             gasData.users.forEach(u => {
               if (u && u.id) {
                 this.mem.users[String(u.id)] = {
+                  ...(this.mem.users[String(u.id)] || {}),
                   id: String(u.id),
                   pw: u.pw || '',
                   name: u.name || String(u.id),
@@ -1891,6 +2095,12 @@ window.fcLocalStore = {
                   photo: u.photo || '',
                   granted: u.granted !== false,
                   isAdmin: u.isAdmin === true,
+                  cohort: String(u.cohort || '2026').trim() || '2026',
+                  archived: u.archived === true,
+                  archivedYear: u.archivedYear || '',
+                  archivedAt: u.archivedAt || '',
+                  memo: u.memo || '',
+                  position: u.position || '',
                   isSynced: !!u.pw
                 };
               }
@@ -1960,7 +2170,21 @@ window.fcLocalStore = {
         const isAdmin = isFirst && role === 'coach';
         const granted = isFirst || false;
         this.mem.users[id] = {
-          id, pw, name, role: role || 'player', photo: photo || '', granted, isAdmin, isSynced: true, createdAt: new Date().toISOString()
+          id,
+          pw,
+          name,
+          role: role || 'player',
+          photo: photo || '',
+          granted,
+          isAdmin,
+          cohort: String(payload.cohort || '2027').trim() || '2027',
+          archived: false,
+          archivedYear: '',
+          archivedAt: '',
+          memo: String(payload.memo || '').trim(),
+          position: String(payload.position || '').trim(),
+          isSynced: true,
+          createdAt: new Date().toISOString()
         };
         this.save('users');
         return { ok: true, _fromCache: true };
@@ -1971,7 +2195,6 @@ window.fcLocalStore = {
         if (!id || !pw) return { ok: false, error: '아이디와 비밀번호를 입력해주세요.' };
         let user = this.mem.users[id] || null;
 
-        // Also check saved tj_user in localStorage
         if (!user) {
           try {
             const savedU = JSON.parse(localStorage.getItem('tj_user') || 'null');
@@ -2000,12 +2223,19 @@ window.fcLocalStore = {
               isValid = true;
               const gu = gasData.user || {};
               user = {
+                ...(user || {}),
                 id,
                 name: user?.name || gu.name || id,
                 role: user?.role || gu.role || 'player',
                 photo: user?.photo || gu.photo || '',
                 granted: user ? user.granted : (gu.granted !== false),
                 isAdmin: user ? user.isAdmin : (gu.isAdmin === true),
+                cohort: user?.cohort || gu.cohort || '2026',
+                archived: user ? user.archived === true : gu.archived === true,
+                archivedYear: user?.archivedYear || gu.archivedYear || '',
+                archivedAt: user?.archivedAt || gu.archivedAt || '',
+                memo: user?.memo || gu.memo || '',
+                position: user?.position || gu.position || '',
                 pw,
                 isSynced: true
               };
@@ -2017,19 +2247,23 @@ window.fcLocalStore = {
 
         if (!user) return { ok: false, error: '등록되지 않은 아이디입니다.' };
         if (!isValid) return { ok: false, error: '비밀번호가 일치하지 않습니다.' };
+        if (user.role === 'player' && user.archived === true) {
+          return { ok: false, error: '졸업(보관) 처리된 계정입니다. 지도자에게 문의하세요.' };
+        }
 
+        const sessionToken = issueClientSession(user);
         return {
           ok: true,
           _fromCache: true,
-          user: {
-            id: user.id,
-            name: user.name,
-            role: user.role || 'player',
-            photo: user.photo || '',
-            granted: user.granted || false,
-            isAdmin: user.isAdmin || false
-          }
+          user: sanitizeClientUser(user),
+          sessionToken
         };
+      }
+
+      case 'logout': {
+        const sess = getClientSession();
+        if (sess) clientVerifiedSessions.delete(sess.token);
+        return { ok: true, _fromCache: true };
       }
 
       case 'findId': {
@@ -2050,11 +2284,23 @@ window.fcLocalStore = {
       }
 
       case 'resetPw': {
-        const { id, name, newPw } = payload;
-        if (!id || !name || !newPw) return { ok: false, error: '모든 항목을 입력해주세요.' };
+        const id = String(payload.id || '').trim();
+        const name = String(payload.name || '').trim();
+        const currentPw = String(payload.currentPw || '').trim();
+        const newPw = String(payload.newPw || '').trim();
+        if (!id || !name || !currentPw || !newPw) {
+          return { ok: false, error: '아이디, 이름, 현재 비밀번호, 새 비밀번호를 모두 입력해주세요. (비밀번호를 잊으신 경우 관리자에게 초기화를 요청하세요.)' };
+        }
+        if (newPw.length < 4) return { ok: false, error: '새 비밀번호는 4자 이상 입력해주세요.' };
         const user = this.mem.users[id];
         if (!user) return { ok: false, error: '아이디가 존재하지 않습니다.' };
         if (user.name !== name) return { ok: false, error: '가입된 이름과 일치하지 않습니다.' };
+        if (user.role === 'player' && user.archived === true) {
+          return { ok: false, error: '졸업(보관) 처리된 계정입니다. 지도자에게 문의하세요.' };
+        }
+        if (!user.pw || user.pw !== currentPw) {
+          return { ok: false, error: '현재 비밀번호가 일치하지 않습니다. 비밀번호를 잊으신 경우 관리자에게 초기화를 요청해주세요.' };
+        }
         user.pw = newPw;
         user.isSynced = true;
         this.save('users');
@@ -2062,33 +2308,33 @@ window.fcLocalStore = {
       }
 
       case 'listUsers': {
-        const users = Object.values(this.mem.users).map(u => ({
-          id: u.id,
-          name: u.name,
-          role: u.role || 'player',
-          photo: u.photo || '',
-          granted: u.granted || false,
-          isAdmin: u.isAdmin || false
-        }));
+        const users = Object.values(this.mem.users).map(sanitizeClientUser);
         return { ok: true, users, _fromCache: true };
       }
 
       case 'setRoleAndApprove': {
-        const { targetId, role } = payload;
-        if (this.mem.users[targetId]) {
-          this.mem.users[targetId].role = role;
-          this.mem.users[targetId].granted = true;
-          this.save('users');
+        const authErr = requireLocalAdminSession(this.mem.users);
+        if (authErr) return authErr;
+        const { targetId, role, cohort } = payload;
+        if (!targetId || !this.mem.users[targetId]) {
+          return { ok: false, error: '대상 계정을 찾을 수 없습니다.' };
         }
+        this.mem.users[targetId].role = role === 'coach' ? 'coach' : 'player';
+        this.mem.users[targetId].granted = true;
+        if (cohort) this.mem.users[targetId].cohort = String(cohort).trim();
+        this.save('users');
         return { ok: true, _fromCache: true };
       }
 
       case 'setPermission': {
+        const authErr = requireLocalAdminSession(this.mem.users);
+        if (authErr) return authErr;
         const { targetId, granted } = payload;
-        if (this.mem.users[targetId]) {
-          this.mem.users[targetId].granted = granted;
-          this.save('users');
+        if (!targetId || !this.mem.users[targetId]) {
+          return { ok: false, error: '대상 계정을 찾을 수 없습니다.' };
         }
+        this.mem.users[targetId].granted = Boolean(granted);
+        this.save('users');
         return { ok: true, _fromCache: true };
       }
 
@@ -2099,11 +2345,56 @@ window.fcLocalStore = {
           this.mem.users[userId].photo = photo || '';
           this.save('users');
         }
-        return { ok: true, _fromCache: true };
+        return { ok: true, photo: photo || '', _fromCache: true };
+      }
+
+      case 'updateSelfCredentials': {
+        const sess = getClientSession();
+        const currentId = String(payload.currentId || (sess ? sess.userId : '')).trim();
+        const currentPw = String(payload.currentPw || '');
+        const rawNewId = payload.newId !== undefined ? String(payload.newId).trim() : currentId;
+        const newPw = payload.newPw !== undefined ? String(payload.newPw).trim() : '';
+        if (!currentId || !currentPw) return { ok: false, error: '현재 비밀번호를 입력해주세요.' };
+        if (sess && sess.userId !== currentId) return { ok: false, error: '본인의 계정만 수정할 수 있습니다.' };
+        const user = this.mem.users[currentId];
+        if (!user) return { ok: false, error: '계정 정보를 찾을 수 없습니다.' };
+        if (user.role === 'player' && user.archived === true) {
+          return { ok: false, error: '졸업(보관) 처리된 계정입니다. 지도자에게 문의하세요.' };
+        }
+        if (!user.pw || user.pw !== currentPw) {
+          return { ok: false, error: '현재 비밀번호가 일치하지 않습니다.' };
+        }
+        const targetNewId = rawNewId || currentId;
+        const isIdChanged = targetNewId !== currentId;
+        const isPwChanged = newPw.length > 0;
+        if (!isIdChanged && !isPwChanged) return { ok: false, error: '변경할 새 아이디 또는 새 비밀번호를 입력해주세요.' };
+        if (isIdChanged) {
+          if (!isValidClientUserId(targetNewId)) return { ok: false, error: '아이디는 2~64자의 영문, 숫자, .(점), _, @, - 만 사용할 수 있습니다.' };
+          if (this.mem.users[targetNewId]) return { ok: false, error: '이미 사용 중인 아이디입니다. 다른 아이디를 입력해주세요.' };
+        }
+        if (isPwChanged && newPw.length < 4) return { ok: false, error: '새 비밀번호는 4자 이상 입력해주세요.' };
+        if (isPwChanged) {
+          user.pw = newPw;
+          user.isSynced = true;
+        }
+        const updatedUser = migrateLocalStoreUserId(this, currentId, targetNewId, user);
+        return {
+          ok: true,
+          user: sanitizeClientUser(updatedUser),
+          sessionToken: issueClientSession(updatedUser),
+          oldId: currentId,
+          newId: updatedUser.id,
+          _fromCache: true
+        };
       }
 
       case 'deleteUser': {
+        const authErr = requireLocalAdminSession(this.mem.users);
+        if (authErr) return authErr;
         const { targetId, deleteEntries } = payload;
+        if (!targetId || targetId === 'admin') {
+          return { ok: false, error: '삭제할 수 없는 계정입니다.' };
+        }
         delete this.mem.users[targetId];
         this.save('users');
         if (deleteEntries) {
@@ -2121,6 +2412,188 @@ window.fcLocalStore = {
           this.save('matches');
         }
         return { ok: true, _fromCache: true };
+      }
+
+      case 'adminListCredentials': {
+        const authErr = requireLocalAdminSession(this.mem.users);
+        if (authErr) return authErr;
+        const entryCounts = {};
+        const matchCounts = {};
+        const diaryCounts = {};
+        Object.values(this.mem.entries).forEach(e => {
+          if (e && e.playerId) entryCounts[e.playerId] = (entryCounts[e.playerId] || 0) + 1;
+        });
+        Object.values(this.mem.matches).forEach(m => {
+          if (m && m.playerId) matchCounts[m.playerId] = (matchCounts[m.playerId] || 0) + 1;
+        });
+        Object.values(this.mem.diaries).forEach(d => {
+          if (d && d.playerId) diaryCounts[d.playerId] = (diaryCounts[d.playerId] || 0) + 1;
+        });
+        const all = Object.values(this.mem.users).map(u => ({
+          ...sanitizeAdminUser(u),
+          entryCount: entryCounts[u.id] || 0,
+          matchCount: matchCounts[u.id] || 0,
+          diaryCount: diaryCounts[u.id] || 0
+        }));
+        const coaches = all
+          .filter(u => u.role === 'coach' || u.isAdmin)
+          .sort((a, b) => (b.isAdmin ? 1 : 0) - (a.isAdmin ? 1 : 0) || a.name.localeCompare(b.name, 'ko'));
+        const players = all
+          .filter(u => u.role === 'player' && !u.isAdmin)
+          .sort((a, b) => {
+            const archDiff = (a.archived ? 1 : 0) - (b.archived ? 1 : 0);
+            if (archDiff !== 0) return archDiff;
+            const cohDiff = String(b.cohort || '2026').localeCompare(String(a.cohort || '2026'));
+            if (cohDiff !== 0) return cohDiff;
+            return a.name.localeCompare(b.name, 'ko');
+          });
+        return { ok: true, coaches, players, _fromCache: true };
+      }
+
+      case 'adminGetUser': {
+        const authErr = requireLocalAdminSession(this.mem.users);
+        if (authErr) return authErr;
+        const targetId = String(payload.targetId || '').trim();
+        const u = this.mem.users[targetId];
+        if (!u) return { ok: false, error: '대상 계정을 찾을 수 없습니다.' };
+        return { ok: true, user: sanitizeAdminUser(u), _fromCache: true };
+      }
+
+      case 'adminCreateUser': {
+        const authErr = requireLocalAdminSession(this.mem.users);
+        if (authErr) return authErr;
+        const id = String(payload.id || '').trim();
+        const pw = String(payload.pw || '').trim();
+        const name = String(payload.name || '').trim();
+        const role = payload.role === 'coach' ? 'coach' : 'player';
+        const cohort = String(payload.cohort || '2027').trim() || '2027';
+        const position = String(payload.position || '').trim();
+        const rawMemo = String(payload.memo || '').trim();
+        const memo = rawMemo || position;
+        if (!id || !pw || !name) return { ok: false, error: '아이디, 비밀번호, 이름을 모두 입력해주세요.' };
+        if (!isValidClientUserId(id)) return { ok: false, error: '아이디는 2~64자의 영문, 숫자, .(점), _, @, - 만 사용할 수 있습니다.' };
+        if (pw.length < 4) return { ok: false, error: '비밀번호는 4자 이상 입력해주세요.' };
+        if (this.mem.users[id]) return { ok: false, error: '이미 사용 중인 아이디입니다.' };
+        const newUser = {
+          id, pw, name, role, photo: '', granted: true, isAdmin: false,
+          cohort, archived: false, archivedYear: '', archivedAt: '',
+          memo, position, isSynced: true, createdAt: new Date().toISOString()
+        };
+        this.mem.users[id] = newUser;
+        this.save('users');
+        return { ok: true, user: sanitizeClientUser(newUser), _fromCache: true };
+      }
+
+      case 'adminUpdateUser': {
+        const authErr = requireLocalAdminSession(this.mem.users);
+        if (authErr) return authErr;
+        const targetId = String(payload.targetId || '').trim();
+        const targetUser = this.mem.users[targetId];
+        if (!targetId || !targetUser) return { ok: false, error: '대상 계정을 찾을 수 없습니다.' };
+        const newId = payload.newId !== undefined ? String(payload.newId).trim() : targetId;
+        const name = payload.name !== undefined ? String(payload.name).trim() : targetUser.name;
+        const newPw = payload.newPw !== undefined ? String(payload.newPw).trim() : '';
+        const role = payload.role === 'coach' ? 'coach' : (payload.role === 'player' ? 'player' : targetUser.role);
+        const cohort = payload.cohort !== undefined ? (String(payload.cohort).trim() || '2026') : (targetUser.cohort || '2026');
+        const position = payload.position !== undefined ? String(payload.position).trim() : String(targetUser.position || '');
+        const rawMemo = payload.memo !== undefined ? String(payload.memo).trim() : String(targetUser.memo || '');
+        const memo = rawMemo || position;
+        if (!name) return { ok: false, error: '이름을 입력해주세요.' };
+        if (newId !== targetId) {
+          if (!isValidClientUserId(newId)) return { ok: false, error: '아이디는 2~64자의 영문, 숫자, .(점), _, @, - 만 사용할 수 있습니다.' };
+          if (this.mem.users[newId]) return { ok: false, error: '이미 사용 중인 아이디입니다.' };
+        }
+        if (newPw && newPw.length < 4) return { ok: false, error: '비밀번호는 4자 이상 입력해주세요.' };
+        if (targetUser.isAdmin) {
+          targetUser.role = 'coach';
+          targetUser.granted = true;
+          targetUser.archived = false;
+        } else {
+          targetUser.role = role;
+          if (typeof payload.granted === 'boolean') targetUser.granted = payload.granted;
+          if (typeof payload.archived === 'boolean') {
+            targetUser.archived = payload.archived;
+            if (payload.archived) {
+              targetUser.archivedYear = String(payload.archivedYear || cohort || '2026').trim();
+              targetUser.archivedAt = targetUser.archivedAt || new Date().toISOString();
+            } else {
+              targetUser.archivedYear = '';
+              targetUser.archivedAt = '';
+            }
+          }
+        }
+        targetUser.cohort = cohort;
+        targetUser.position = position;
+        targetUser.memo = memo;
+        targetUser.name = name;
+        delete targetUser.originSchool;
+        delete targetUser.fatherPhone;
+        delete targetUser.motherPhone;
+        targetUser.updatedAt = new Date().toISOString();
+        if (newPw) {
+          targetUser.pw = newPw;
+          targetUser.isSynced = true;
+        }
+        const updatedUser = migrateLocalStoreUserId(this, targetId, newId, targetUser);
+        return { ok: true, user: sanitizeAdminUser(updatedUser), oldId: targetId, newId: updatedUser.id, _fromCache: true };
+      }
+
+      case 'adminBatchArchive': {
+        const authErr = requireLocalAdminSession(this.mem.users);
+        if (authErr) return authErr;
+        const targetIds = Array.isArray(payload.targetIds) ? payload.targetIds.map(id => String(id).trim()).filter(Boolean) : [];
+        if (!targetIds.length) return { ok: false, error: '대상 선수를 선택해주세요.' };
+        const hasArchivedFlag = typeof payload.archived === 'boolean';
+        const archived = payload.archived === true;
+        const cohort = payload.cohort ? String(payload.cohort).trim() : '';
+        const archivedYear = payload.archivedYear ? String(payload.archivedYear).trim() : '';
+        const updatedIds = [];
+        const nowIso = new Date().toISOString();
+        targetIds.forEach(id => {
+          const u = this.mem.users[id];
+          if (!u || u.isAdmin || u.role !== 'player') return;
+          if (cohort) u.cohort = cohort;
+          if (hasArchivedFlag) {
+            u.archived = archived;
+            if (archived) {
+              u.archivedYear = archivedYear || cohort || String(u.cohort || '2026');
+              u.archivedAt = nowIso;
+            } else {
+              u.archivedYear = '';
+              u.archivedAt = '';
+            }
+          }
+          updatedIds.push(id);
+        });
+        this.save('users');
+        return { ok: true, updatedCount: updatedIds.length, updatedIds, _fromCache: true };
+      }
+
+      case 'adminResetPw': {
+        const authErr = requireLocalAdminSession(this.mem.users);
+        if (authErr) return authErr;
+        const { targetId, newPw } = payload;
+        const cleanPw = String(newPw || '').trim();
+        if (!targetId || !this.mem.users[targetId]) return { ok: false, error: '대상 계정을 찾을 수 없습니다.' };
+        if (cleanPw.length < 4) return { ok: false, error: '비밀번호는 4자 이상 입력해주세요.' };
+        this.mem.users[targetId].pw = cleanPw;
+        this.mem.users[targetId].isSynced = true;
+        this.save('users');
+        return { ok: true, _fromCache: true };
+      }
+
+      case 'adminImpersonate': {
+        const authErr = requireLocalAdminSession(this.mem.users);
+        if (authErr) return authErr;
+        const { targetId } = payload;
+        const targetUser = this.mem.users[targetId];
+        if (!targetId || !targetUser) return { ok: false, error: '대상 계정을 찾을 수 없습니다.' };
+        return {
+          ok: true,
+          user: sanitizeClientUser(targetUser),
+          sessionToken: issueClientSession(targetUser),
+          _fromCache: true
+        };
       }
 
       case 'listEntries': {
@@ -2298,9 +2771,7 @@ window.fcLocalStore = {
       }
 
       case 'getAllData': {
-        const users = Object.values(this.mem.users).map(u => ({
-          id: u.id, name: u.name, role: u.role || 'player', photo: u.photo || '', granted: u.granted || false, isAdmin: u.isAdmin || false
-        }));
+        const users = Object.values(this.mem.users).map(sanitizeClientUser);
         const entries = Object.values(this.mem.entries);
         const matches = Object.values(this.mem.matches).sort((a, b) => new Date(b.matchDate || b.createdAt || 0) - new Date(a.matchDate || a.createdAt || 0));
         const diaries = Object.values(this.mem.diaries);
@@ -2393,7 +2864,21 @@ window.runClientApi = async function(payload) {
         const isAdmin = isFirst && role === 'coach';
         const granted = isFirst || false;
         const newUser = {
-          id, pw, name, role: role || 'player', photo: photo || '', granted, isAdmin, isSynced: true, createdAt: new Date().toISOString()
+          id,
+          pw,
+          name,
+          role: role || 'player',
+          photo: photo || '',
+          granted,
+          isAdmin,
+          cohort: String(payload.cohort || '2027').trim() || '2027',
+          archived: false,
+          archivedYear: '',
+          archivedAt: '',
+          memo: String(payload.memo || '').trim(),
+          position: String(payload.position || '').trim(),
+          isSynced: true,
+          createdAt: new Date().toISOString()
         };
         await fsClientOp(setDoc(userRef, newUser));
         window.fcLocalStore.mem.users[id] = newUser;
@@ -2439,20 +2924,24 @@ window.runClientApi = async function(payload) {
         }
 
         if (!isValid) return { ok: false, error: '비밀번호가 일치하지 않습니다.' };
+        if (user.role === 'player' && user.archived === true) {
+          return { ok: false, error: '졸업(보관) 처리된 계정입니다. 지도자에게 문의하세요.' };
+        }
 
         result = {
           ok: true,
-          user: {
-            id: user.id,
-            name: user.name,
-            role: user.role,
-            photo: user.photo || '',
-            granted: user.granted || false,
-            isAdmin: user.isAdmin || false
-          }
+          user: sanitizeClientUser(user),
+          sessionToken: issueClientSession(user)
         };
+        window.fcLocalStore.upsertById('users', 'id', { ...user, id });
         window.fcLocalStore.syncFromResponse(payload, result);
         return result;
+      }
+
+      case 'logout': {
+        const sess = getClientSession();
+        if (sess) clientVerifiedSessions.delete(sess.token);
+        return { ok: true };
       }
 
       case 'findId': {
@@ -2478,14 +2967,48 @@ window.runClientApi = async function(payload) {
       }
 
       case 'resetPw': {
-        const { id, name, newPw } = payload;
-        if (!id || !name || !newPw) return { ok: false, error: '모든 항목을 입력해주세요.' };
+        const id = String(payload.id || '').trim();
+        const name = String(payload.name || '').trim();
+        const currentPw = String(payload.currentPw || '').trim();
+        const newPw = String(payload.newPw || '').trim();
+        if (!id || !name || !currentPw || !newPw) {
+          return { ok: false, error: '아이디, 이름, 현재 비밀번호, 새 비밀번호를 모두 입력해주세요. (비밀번호를 잊으신 경우 관리자에게 초기화를 요청하세요.)' };
+        }
+        if (newPw.length < 4) return { ok: false, error: '새 비밀번호는 4자 이상 입력해주세요.' };
         const userRef = doc(db, 'users', id);
         const userSnap = await fsClientOp(getDoc(userRef));
         if (!userSnap.exists()) return { ok: false, error: '아이디가 존재하지 않습니다.' };
         const user = userSnap.data();
         if (user.name !== name) return { ok: false, error: '가입된 이름과 일치하지 않습니다.' };
+        if (user.role === 'player' && user.archived === true) {
+          return { ok: false, error: '졸업(보관) 처리된 계정입니다. 지도자에게 문의하세요.' };
+        }
+
+        let currentPwOk = Boolean(user.isSynced && user.pw && user.pw === currentPw);
+        if (!currentPwOk && !user.pw) {
+          try {
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), 3500);
+            try {
+              const gasRes = await fetch(GAS_WEBAPP_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ action: 'login', id, pw: currentPw }),
+                signal: ctrl.signal
+              });
+              const gasData = await gasRes.json();
+              if (gasData && gasData.ok) currentPwOk = true;
+            } finally {
+              clearTimeout(tid);
+            }
+          } catch (e) {}
+        }
+        if (!currentPwOk) {
+          return { ok: false, error: '현재 비밀번호가 일치하지 않습니다. 비밀번호를 잊으신 경우 관리자에게 초기화를 요청해주세요.' };
+        }
+
         await fsClientOp(updateDoc(userRef, { pw: newPw, isSynced: true }));
+        window.fcLocalStore.upsertById('users', 'id', { ...user, id, pw: newPw, isSynced: true });
         try {
           fetch(GAS_WEBAPP_URL, {
             method: 'POST',
@@ -2500,15 +3023,7 @@ window.runClientApi = async function(payload) {
         const snap = await fsClientOp(getDocs(collection(db, 'users')));
         const users = [];
         snap.forEach(d => {
-          const u = d.data();
-          users.push({
-            id: u.id,
-            name: u.name,
-            role: u.role,
-            photo: u.photo || '',
-            granted: u.granted || false,
-            isAdmin: u.isAdmin || false
-          });
+          users.push(sanitizeClientUser(d.data()));
         });
         result = { ok: true, users };
         window.fcLocalStore.syncFromResponse(payload, result);
@@ -2516,15 +3031,22 @@ window.runClientApi = async function(payload) {
       }
 
       case 'setRoleAndApprove': {
-        const { targetId, role } = payload;
-        await fsClientOp(updateDoc(doc(db, 'users', targetId), { role, granted: true }));
+        const authErr = await requireClientAdminSession();
+        if (authErr) return authErr;
+        const { targetId, role, cohort } = payload;
+        const safeRole = role === 'coach' ? 'coach' : 'player';
+        const updates = { role: safeRole, granted: true };
+        if (cohort) updates.cohort = String(cohort).trim();
+        await fsClientOp(updateDoc(doc(db, 'users', targetId), updates));
         await window.fcLocalStore.handle(payload);
         return { ok: true };
       }
 
       case 'setPermission': {
+        const authErr = await requireClientAdminSession();
+        if (authErr) return authErr;
         const { targetId, granted } = payload;
-        await fsClientOp(updateDoc(doc(db, 'users', targetId), { granted }));
+        await fsClientOp(updateDoc(doc(db, 'users', targetId), { granted: Boolean(granted) }));
         await window.fcLocalStore.handle(payload);
         return { ok: true };
       }
@@ -2534,11 +3056,106 @@ window.runClientApi = async function(payload) {
         if (!userId) return { ok: false, error: '사용자 ID가 필요합니다.' };
         await fsClientOp(updateDoc(doc(db, 'users', userId), { photo: photo || '' }));
         await window.fcLocalStore.handle(payload);
-        return { ok: true };
+        return { ok: true, photo: photo || '' };
+      }
+
+      case 'updateSelfCredentials': {
+        const sess = getClientSession();
+        const currentId = String(payload.currentId || (sess ? sess.userId : '')).trim();
+        const currentPw = String(payload.currentPw || '');
+        const rawNewId = payload.newId !== undefined ? String(payload.newId).trim() : currentId;
+        const newPw = payload.newPw !== undefined ? String(payload.newPw).trim() : '';
+
+        if (!currentId || !currentPw) return { ok: false, error: '현재 비밀번호를 입력해주세요.' };
+        if (sess && sess.userId !== currentId) return { ok: false, error: '본인의 계정만 수정할 수 있습니다.' };
+
+        const userRef = doc(db, 'users', currentId);
+        const userSnap = await fsClientOp(getDoc(userRef), 4500);
+        if (!userSnap.exists()) return { ok: false, error: '계정 정보를 찾을 수 없습니다.' };
+        const user = userSnap.data();
+
+        if (user.role === 'player' && user.archived === true) {
+          return { ok: false, error: '졸업(보관) 처리된 계정입니다. 지도자에게 문의하세요.' };
+        }
+
+        let currentPwOk = Boolean(user.isSynced && user.pw && user.pw === currentPw);
+        if (!currentPwOk && !user.pw) {
+          try {
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), 3500);
+            try {
+              const gasRes = await fetch(GAS_WEBAPP_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ action: 'login', id: currentId, pw: currentPw }),
+                signal: ctrl.signal
+              });
+              const gasData = await gasRes.json();
+              if (gasData && gasData.ok) currentPwOk = true;
+            } finally {
+              clearTimeout(tid);
+            }
+          } catch (e) {}
+        }
+        if (!currentPwOk) return { ok: false, error: '현재 비밀번호가 일치하지 않습니다.' };
+
+        const targetNewId = rawNewId || currentId;
+        const isIdChanged = targetNewId !== currentId;
+        const isPwChanged = newPw.length > 0;
+        if (!isIdChanged && !isPwChanged) return { ok: false, error: '변경할 새 아이디 또는 새 비밀번호를 입력해주세요.' };
+
+        if (isIdChanged) {
+          if (!isValidClientUserId(targetNewId)) {
+            return { ok: false, error: '아이디는 2~64자의 영문, 숫자, .(점), _, @, - 만 사용할 수 있습니다.' };
+          }
+          const dupSnap = await fsClientOp(getDoc(doc(db, 'users', targetNewId)), 4500);
+          if (dupSnap.exists()) {
+            return { ok: false, error: '이미 사용 중인 아이디입니다. 다른 아이디를 입력해주세요.' };
+          }
+        }
+        if (isPwChanged && newPw.length < 4) {
+          return { ok: false, error: '새 비밀번호는 4자 이상 입력해주세요.' };
+        }
+
+        if (isPwChanged) {
+          user.pw = newPw;
+          user.isSynced = true;
+        }
+        user.updatedAt = new Date().toISOString();
+
+        const updatedUser = isIdChanged
+          ? await migrateClientUserInFirestore(currentId, targetNewId, user)
+          : await (async () => {
+              await fsClientOp(setDoc(userRef, { pw: user.pw, isSynced: true, updatedAt: user.updatedAt }, { merge: true }), 4500);
+              return migrateLocalStoreUserId(window.fcLocalStore, currentId, currentId, user);
+            })();
+
+        if (isPwChanged && !isIdChanged) {
+          try {
+            fetch(GAS_WEBAPP_URL, {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({ action: 'resetPw', id: updatedUser.id, name: updatedUser.name, newPw: updatedUser.pw })
+            }).catch(() => {});
+          } catch (e) {}
+        }
+
+        return {
+          ok: true,
+          user: sanitizeClientUser(updatedUser),
+          sessionToken: issueClientSession(updatedUser),
+          oldId: currentId,
+          newId: updatedUser.id
+        };
       }
 
       case 'deleteUser': {
+        const authErr = await requireClientAdminSession();
+        if (authErr) return authErr;
         const { targetId, deleteEntries } = payload;
+        if (!targetId || targetId === 'admin') {
+          return { ok: false, error: '삭제할 수 없는 계정입니다.' };
+        }
         await fsClientOp(deleteDoc(doc(db, 'users', targetId)));
         if (deleteEntries) {
           const eq = query(collection(db, 'entries'), where('playerId', '==', targetId));
@@ -2555,6 +3172,267 @@ window.runClientApi = async function(payload) {
         }
         await window.fcLocalStore.handle(payload);
         return { ok: true };
+      }
+
+      case 'adminListCredentials': {
+        const authErr = await requireClientAdminSession();
+        if (authErr) return authErr;
+
+        const usersSnap = await fsClientOp(getDocs(collection(db, 'users')), 4500);
+        const [eSettled, mSettled, dSettled] = await Promise.allSettled([
+          fsClientOp(getDocs(collection(db, 'entries')), 4500),
+          fsClientOp(getDocs(collection(db, 'matchEvaluations')), 4500),
+          fsClientOp(getDocs(collection(db, 'diaries')), 4500)
+        ]);
+
+        const entryCounts = {};
+        if (eSettled.status === 'fulfilled') {
+          eSettled.value.forEach(docSnap => {
+            const e = docSnap.data();
+            if (e && e.playerId) entryCounts[e.playerId] = (entryCounts[e.playerId] || 0) + 1;
+          });
+        } else {
+          Object.values(window.fcLocalStore.mem.entries).forEach(e => {
+            if (e && e.playerId) entryCounts[e.playerId] = (entryCounts[e.playerId] || 0) + 1;
+          });
+        }
+
+        const matchCounts = {};
+        if (mSettled.status === 'fulfilled') {
+          mSettled.value.forEach(docSnap => {
+            const m = docSnap.data();
+            if (m && m.playerId) matchCounts[m.playerId] = (matchCounts[m.playerId] || 0) + 1;
+          });
+        } else {
+          Object.values(window.fcLocalStore.mem.matches).forEach(m => {
+            if (m && m.playerId) matchCounts[m.playerId] = (matchCounts[m.playerId] || 0) + 1;
+          });
+        }
+
+        const diaryCounts = {};
+        if (dSettled.status === 'fulfilled') {
+          dSettled.value.forEach(docSnap => {
+            const d = docSnap.data();
+            if (d && d.playerId) diaryCounts[d.playerId] = (diaryCounts[d.playerId] || 0) + 1;
+          });
+        } else {
+          Object.values(window.fcLocalStore.mem.diaries).forEach(d => {
+            if (d && d.playerId) diaryCounts[d.playerId] = (diaryCounts[d.playerId] || 0) + 1;
+          });
+        }
+
+        const all = [];
+        usersSnap.forEach(docSnap => {
+          const u = docSnap.data();
+          if (!u || !u.id) return;
+          window.fcLocalStore.mem.users[u.id] = u;
+          all.push({
+            ...sanitizeAdminUser(u),
+            entryCount: entryCounts[u.id] || 0,
+            matchCount: matchCounts[u.id] || 0,
+            diaryCount: diaryCounts[u.id] || 0
+          });
+        });
+        window.fcLocalStore.save('users');
+
+        const coaches = all
+          .filter(u => u.role === 'coach' || u.isAdmin)
+          .sort((a, b) => (b.isAdmin ? 1 : 0) - (a.isAdmin ? 1 : 0) || a.name.localeCompare(b.name, 'ko'));
+        const players = all
+          .filter(u => u.role === 'player' && !u.isAdmin)
+          .sort((a, b) => {
+            const archDiff = (a.archived ? 1 : 0) - (b.archived ? 1 : 0);
+            if (archDiff !== 0) return archDiff;
+            const cohDiff = String(b.cohort || '2026').localeCompare(String(a.cohort || '2026'));
+            if (cohDiff !== 0) return cohDiff;
+            return a.name.localeCompare(b.name, 'ko');
+          });
+
+        return { ok: true, coaches, players };
+      }
+
+      case 'adminGetUser': {
+        const authErr = await requireClientAdminSession();
+        if (authErr) return authErr;
+        const targetId = String(payload.targetId || '').trim();
+        if (!targetId) return { ok: false, error: '대상 계정을 찾을 수 없습니다.' };
+        const userSnap = await fsClientOp(getDoc(doc(db, 'users', targetId)), 4500);
+        if (!userSnap.exists()) return { ok: false, error: '대상 계정을 찾을 수 없습니다.' };
+        const u = userSnap.data();
+        window.fcLocalStore.upsertById('users', 'id', u);
+        return { ok: true, user: sanitizeAdminUser(u) };
+      }
+
+      case 'adminCreateUser': {
+        const authErr = await requireClientAdminSession();
+        if (authErr) return authErr;
+        const id = String(payload.id || '').trim();
+        const pw = String(payload.pw || '').trim();
+        const name = String(payload.name || '').trim();
+        const role = payload.role === 'coach' ? 'coach' : 'player';
+        const cohort = String(payload.cohort || '2027').trim() || '2027';
+        const position = String(payload.position || '').trim();
+        const rawMemo = String(payload.memo || '').trim();
+        const memo = rawMemo || position;
+
+        if (!id || !pw || !name) return { ok: false, error: '아이디, 비밀번호, 이름을 모두 입력해주세요.' };
+        if (!isValidClientUserId(id)) return { ok: false, error: '아이디는 2~64자의 영문, 숫자, .(점), _, @, - 만 사용할 수 있습니다.' };
+        if (pw.length < 4) return { ok: false, error: '비밀번호는 4자 이상 입력해주세요.' };
+
+        const dupSnap = await fsClientOp(getDoc(doc(db, 'users', id)), 4500);
+        if (dupSnap.exists()) return { ok: false, error: '이미 사용 중인 아이디입니다.' };
+
+        const newUser = {
+          id, pw, name, role, photo: '', granted: true, isAdmin: false,
+          cohort, archived: false, archivedYear: '', archivedAt: '',
+          memo, position, isSynced: true, createdAt: new Date().toISOString()
+        };
+        await fsClientOp(setDoc(doc(db, 'users', id), newUser), 4500);
+        window.fcLocalStore.mem.users[id] = newUser;
+        window.fcLocalStore.save('users');
+        return { ok: true, user: sanitizeClientUser(newUser) };
+      }
+
+      case 'adminUpdateUser': {
+        const authErr = await requireClientAdminSession();
+        if (authErr) return authErr;
+        const targetId = String(payload.targetId || '').trim();
+        if (!targetId) return { ok: false, error: '대상 계정을 찾을 수 없습니다.' };
+        const targetSnap = await fsClientOp(getDoc(doc(db, 'users', targetId)), 4500);
+        if (!targetSnap.exists()) return { ok: false, error: '대상 계정을 찾을 수 없습니다.' };
+        const targetUser = { ...targetSnap.data() };
+
+        const newId = payload.newId !== undefined ? String(payload.newId).trim() : targetId;
+        const name = payload.name !== undefined ? String(payload.name).trim() : targetUser.name;
+        const newPw = payload.newPw !== undefined ? String(payload.newPw).trim() : '';
+        const role = payload.role === 'coach' ? 'coach' : (payload.role === 'player' ? 'player' : targetUser.role);
+        const cohort = payload.cohort !== undefined ? (String(payload.cohort).trim() || '2026') : (targetUser.cohort || '2026');
+        const position = payload.position !== undefined ? String(payload.position).trim() : String(targetUser.position || '');
+        const rawMemo = payload.memo !== undefined ? String(payload.memo).trim() : String(targetUser.memo || '');
+        const memo = rawMemo || position;
+
+        if (!name) return { ok: false, error: '이름을 입력해주세요.' };
+        if (newId !== targetId) {
+          if (!isValidClientUserId(newId)) return { ok: false, error: '아이디는 2~64자의 영문, 숫자, .(점), _, @, - 만 사용할 수 있습니다.' };
+          const dupSnap = await fsClientOp(getDoc(doc(db, 'users', newId)), 4500);
+          if (dupSnap.exists()) return { ok: false, error: '이미 사용 중인 아이디입니다.' };
+        }
+        if (newPw && newPw.length < 4) return { ok: false, error: '비밀번호는 4자 이상 입력해주세요.' };
+
+        if (targetUser.isAdmin) {
+          targetUser.role = 'coach';
+          targetUser.granted = true;
+          targetUser.archived = false;
+        } else {
+          targetUser.role = role;
+          if (typeof payload.granted === 'boolean') targetUser.granted = payload.granted;
+          if (typeof payload.archived === 'boolean') {
+            targetUser.archived = payload.archived;
+            if (payload.archived) {
+              targetUser.archivedYear = String(payload.archivedYear || cohort || '2026').trim();
+              targetUser.archivedAt = targetUser.archivedAt || new Date().toISOString();
+            } else {
+              targetUser.archivedYear = '';
+              targetUser.archivedAt = '';
+            }
+          }
+        }
+        targetUser.name = name;
+        targetUser.cohort = cohort;
+        targetUser.position = position;
+        targetUser.memo = memo;
+        targetUser.updatedAt = new Date().toISOString();
+        if (newPw) {
+          targetUser.pw = newPw;
+          targetUser.isSynced = true;
+        }
+
+        const updatedUser = await migrateClientUserInFirestore(targetId, newId, targetUser);
+        return { ok: true, user: sanitizeAdminUser(updatedUser), oldId: targetId, newId: updatedUser.id };
+      }
+
+      case 'adminBatchArchive': {
+        const authErr = await requireClientAdminSession();
+        if (authErr) return authErr;
+        const targetIds = Array.isArray(payload.targetIds) ? payload.targetIds.map(id => String(id).trim()).filter(Boolean) : [];
+        if (!targetIds.length) return { ok: false, error: '대상 선수를 선택해주세요.' };
+        const hasArchivedFlag = typeof payload.archived === 'boolean';
+        const archived = payload.archived === true;
+        const cohort = payload.cohort ? String(payload.cohort).trim() : '';
+        const archivedYear = payload.archivedYear ? String(payload.archivedYear).trim() : '';
+        const updatedIds = [];
+        const nowIso = new Date().toISOString();
+
+        for (const id of targetIds) {
+          const uSnap = await fsClientOp(getDoc(doc(db, 'users', id)), 4500);
+          if (!uSnap.exists()) continue;
+          const u = uSnap.data();
+          if (!u || u.isAdmin || u.role !== 'player') continue;
+          const updates = {};
+          if (cohort) {
+            u.cohort = cohort;
+            updates.cohort = cohort;
+          }
+          if (hasArchivedFlag) {
+            u.archived = archived;
+            updates.archived = archived;
+            if (archived) {
+              const yr = archivedYear || cohort || String(u.cohort || '2026');
+              u.archivedYear = yr;
+              u.archivedAt = nowIso;
+              updates.archivedYear = yr;
+              updates.archivedAt = nowIso;
+            } else {
+              u.archivedYear = '';
+              u.archivedAt = '';
+              updates.archivedYear = '';
+              updates.archivedAt = '';
+            }
+          }
+          await fsClientOp(setDoc(doc(db, 'users', id), updates, { merge: true }), 4500);
+          window.fcLocalStore.upsertById('users', 'id', u);
+          updatedIds.push(id);
+        }
+
+        return { ok: true, updatedCount: updatedIds.length, updatedIds };
+      }
+
+      case 'adminResetPw': {
+        const authErr = await requireClientAdminSession();
+        if (authErr) return authErr;
+        const { targetId, newPw } = payload;
+        const cleanPw = String(newPw || '').trim();
+        if (!targetId) return { ok: false, error: '대상 계정을 찾을 수 없습니다.' };
+        if (cleanPw.length < 4) return { ok: false, error: '비밀번호는 4자 이상 입력해주세요.' };
+        const userRef = doc(db, 'users', targetId);
+        const userSnap = await fsClientOp(getDoc(userRef), 4500);
+        if (!userSnap.exists()) return { ok: false, error: '대상 계정을 찾을 수 없습니다.' };
+        const targetUser = userSnap.data();
+        await fsClientOp(updateDoc(userRef, { pw: cleanPw, isSynced: true }), 4500);
+        window.fcLocalStore.upsertById('users', 'id', { ...targetUser, id: targetId, pw: cleanPw, isSynced: true });
+        try {
+          fetch(GAS_WEBAPP_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'resetPw', id: targetId, name: targetUser.name, newPw: cleanPw })
+          }).catch(() => {});
+        } catch (e) {}
+        return { ok: true };
+      }
+
+      case 'adminImpersonate': {
+        const authErr = await requireClientAdminSession();
+        if (authErr) return authErr;
+        const { targetId } = payload;
+        if (!targetId) return { ok: false, error: '대상 계정을 찾을 수 없습니다.' };
+        const targetSnap = await fsClientOp(getDoc(doc(db, 'users', targetId)), 4500);
+        if (!targetSnap.exists()) return { ok: false, error: '대상 계정을 찾을 수 없습니다.' };
+        const targetUser = targetSnap.data();
+        return {
+          ok: true,
+          user: sanitizeClientUser(targetUser),
+          sessionToken: issueClientSession(targetUser)
+        };
       }
 
       case 'listEntries': {
@@ -2715,14 +3593,15 @@ window.runClientApi = async function(payload) {
         }
         const [usersSettled, entriesSettled, diariesSettled] = await Promise.allSettled(tasks);
 
-        let users = Object.values(window.fcLocalStore.mem.users || {});
+        let users = Object.values(window.fcLocalStore.mem.users || {}).map(sanitizeClientUser);
         if (usersSettled && usersSettled.status === 'fulfilled') {
           users = [];
           usersSettled.value.forEach(d => {
             const u = d.data();
-            users.push({
-              id: u.id, name: u.name, role: u.role, photo: u.photo || '', granted: u.granted || false, isAdmin: u.isAdmin || false
-            });
+            if (u && u.id) {
+              window.fcLocalStore.mem.users[u.id] = { ...(window.fcLocalStore.mem.users[u.id] || {}), ...u };
+              users.push(sanitizeClientUser(u));
+            }
           });
         }
 
@@ -2895,9 +3774,8 @@ window.runClientApi = async function(payload) {
       window.fcQuotaBreaker.trip(err);
       return window.fcLocalStore.handle(payload);
     }
-    // Even for other unexpected network/Firestore errors, fallback to localStorage cache if possible
     const fallbackRes = await window.fcLocalStore.handle(payload);
-    if (fallbackRes && fallbackRes.ok) return fallbackRes;
+    if (fallbackRes && (fallbackRes.ok || fallbackRes.code === 'AUTH_REQUIRED')) return fallbackRes;
     return { ok: false, error: err.message || '데이터베이스 처리 중 오류가 발생했습니다.' };
   }
 };
@@ -3113,12 +3991,16 @@ function extractDriveFileId(url) {
 
 function getDriveImgUrl(url) {
   if (!url) return '';
+  const staticHost = typeof isStaticHostOrigin === 'function' && isStaticHostOrigin();
   const originPrefix = typeof getPdpOrigin === 'function' ? getPdpOrigin() : '';
   if (url.startsWith('/api/')) {
     return originPrefix + url;
   }
   const driveId = extractDriveFileId(url);
   if (driveId) {
+    if (staticHost) {
+      return `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveId)}&sz=w1000`;
+    }
     return `${originPrefix}/api/drive-img/${encodeURIComponent(driveId)}`;
   }
   return url;
@@ -3229,6 +4111,7 @@ function isStaticHostOrigin() {
          window.location.protocol === 'file:' ||
          window.location.hostname.endsWith('.pages.dev') ||
          window.location.hostname.endsWith('.netlify.app') ||
+         window.location.hostname.endsWith('.vercel.app') ||
          window.location.hostname.endsWith('.web.app');
 }
 function getPdpOrigin() {
@@ -3237,6 +4120,7 @@ function getPdpOrigin() {
 const CLOUD_BACKEND_URL = SHARED_CLOUD_ORIGIN + "/api/pdp";
 let activeBackendTier = null; // 'pdp-local', 'pdp-cloud', or 'direct'
 let directFallbackUntil = 0; // 일시적 장애 시 짧은 쿨다운만 적용 (영구 'direct' 고착 방지)
+let cloudPdpBlockedUntil = 0; // 정적 호스트에서 원격 /api/pdp 차단 시 불필요한 대기 방지
 // api() 내부에서 안전하게 참조하도록 상단 선언 (TDZ 방지)
 var currentSessionToken = '';
 var adminReturnState = null;
@@ -3381,13 +4265,15 @@ async function api(payload, silent){
         if (window.fcLocalStore && typeof window.fcLocalStore.handle === 'function') {
           try {
             const fb = await window.fcLocalStore.handle(payload);
-            if (fb && fb.ok) {
-              postProcessData(fb);
-              if (isRead && reqKey) {
-                clientReadCache.set(reqKey, { ts: Date.now(), data: JSON.parse(JSON.stringify(fb)) });
-              }
-              if (action === 'getAllData') {
-                byTypeCache = fb;
+            if (fb && (fb.ok || fb.code === 'AUTH_REQUIRED')) {
+              if (fb.ok) {
+                postProcessData(fb);
+                if (isRead && reqKey) {
+                  clientReadCache.set(reqKey, { ts: Date.now(), data: JSON.parse(JSON.stringify(fb)) });
+                }
+                if (action === 'getAllData') {
+                  byTypeCache = fb;
+                }
               }
               return fb;
             }
@@ -3484,16 +4370,17 @@ async function api(payload, silent){
         }
       }
 
-      // Tier 2: Cloud Dedicated Server DB Engine (정적 외부 호스트에서만 원격 서버 호출; 동일 .run.app 간 교차 호출은 인증 브릿지 차단 방지)
+      // Tier 2: Cloud Dedicated Server DB Engine (정적 외부 호스트에서만 원격 서버 시도; 차단 시 즉시 Firestore 폴백 전환)
       const isRunAppOrigin = window.location.hostname.endsWith('.run.app') || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-      if (canTryServer && !sawAuthRedirect && (isStaticHost || (!isRunAppOrigin && window.location.origin !== SHARED_CLOUD_ORIGIN))) {
+      if (canTryServer && !sawAuthRedirect && Date.now() >= cloudPdpBlockedUntil && (isStaticHost || (!isRunAppOrigin && window.location.origin !== SHARED_CLOUD_ORIGIN))) {
         const remoteUrls = [`${SHARED_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`];
         for (const remoteUrl of remoteUrls) {
           if (!isStaticHost && remoteUrl.startsWith(window.location.origin)) continue;
           try {
-            const data = await requestEndpoint(remoteUrl, forceServer ? 8500 : 5500);
+            const data = await requestEndpoint(remoteUrl, isStaticHost ? 2800 : (forceServer ? 7500 : 4500));
             activeBackendTier = 'pdp-cloud';
             directFallbackUntil = 0;
+            cloudPdpBlockedUntil = 0;
             if (isAdminServerAction && data && data.ok === false && String(data.error || '').includes('알 수 없는 액션')) {
               lastServerErrData = data;
               continue;
@@ -3504,29 +4391,22 @@ async function api(payload, silent){
             }
             return finalizeSuccess(data);
           } catch (err) {
+            cloudPdpBlockedUntil = Date.now() + 60000;
             if (!lastServerErrMsg) lastServerErrMsg = err.message || '';
             console.warn('[API] Cloud PDP endpoint unreachable:', err.message);
           }
         }
       }
 
-      // 관리자/계정 보안 서버 액션은 클라이언트(Firestore) 폴백으로 절대 넘기지 않음
-      if (isServerRequired) {
-        if (sawAuthRedirect) {
-          return {
-            ok: false,
-            error: '브라우저 접속 인증 세션이 만료되었습니다. 페이지 새로고침(F5 또는 Ctrl+Shift+R) 후 다시 시도해주세요.'
-          };
-        }
-        return lastServerErrData || {
+      // 동일 .run.app 세션 만료(302 인증 리다이렉트) 시에만 새로고침 안내 (배포된 정적 사이트 등은 Firestore 직결 엔진으로 즉시 진행)
+      if (sawAuthRedirect && isServerRequired) {
+        return {
           ok: false,
-          error: isStaticHost
-            ? '현재 외부 정적 주소에서는 보안 서버(/api/pdp)에 직접 연결할 수 없습니다. AI Studio 앱 주소에서 접속해주세요.'
-            : `${isAdminServerAction ? '관리자' : '계정'} 전용 서버(/api/pdp)에 연결할 수 없습니다${lastServerErrMsg ? ` (${lastServerErrMsg})` : ''}. 잠시 후 다시 시도하거나 새로고침(Ctrl+Shift+R)해주세요.`
+          error: '브라우저 접속 인증 세션이 만료되었습니다. 페이지 새로고침(F5 또는 Ctrl+Shift+R) 후 다시 시도해주세요.'
         };
       }
 
-      // Tier 3: Direct Client Firestore Mode (일시적 폴백 — 15초 후 서버 재시도 허용)
+      // Tier 3: Direct Client Firestore Mode (배포된 정적 사이트 및 서버 우회 시 관리자/선수 계정 포함 전체 기능 동일 제공)
       activeBackendTier = 'direct';
       directFallbackUntil = Date.now() + 15000;
 
@@ -3546,13 +4426,14 @@ async function api(payload, silent){
 
       if (window.runClientApi) {
         try {
+          const clientTimeoutMs = forceServer ? 9500 : 4500;
           const res = await Promise.race([
             window.runClientApi(payload),
             new Promise((_, reject) => setTimeout(() => {
               const err = new Error('FIRESTORE_TIMEOUT: 데이터베이스 응답 시간 초과');
               err.code = 'resource-exhausted';
               reject(err);
-            }, 3200))
+            }, clientTimeoutMs))
           ]);
           if (res && res.ok === false && window.isQuotaOrTimeoutErr && window.isQuotaOrTimeoutErr(res.error)) {
             const fb = await fallbackToLocal(res.error);
@@ -8894,11 +9775,11 @@ async function deleteBugReportAction(reportId) {
    ========================================================================== */
 const UPDATES = [
   {
-    id: 'v2.1.2',
+    id: 'v2.1.3',
     date: '2026-12-22',
     changes: [
-      '2027년도 FC서울 U13 입단 신입생 17명 계정 등록 및 2027년 연도별 필터·연도 직접 수정 지원',
-      '선수/지도자 본인 계정 [내 계정(ID/PW)] 직접 수정 및 ADMIN 관리자 전용 전체 계정(이름·ID·비밀번호·연도·포지션·승인/졸업) 수정 기능 적용',
+      '배포된 웹 사이트(GitHub Pages 등 외부 정적 주소)에서도 관리자 계정 관리·전체 ID/PW 표·연도 수정·졸업/복원·본인 ID/PW 변경이 동일하게 동작하도록 클라우드 DB 직결 연동 지원',
+      '2027년도 FC서울 U13 입단 신입생 17명 계정 등록 및 연도별 필터·연도 직접 수정 지원',
       '불필요한 출신팀·보호자 연락처 항목 제거 및 전용 서버(/api/pdp) 연결 안정성 보강'
     ]
   },
