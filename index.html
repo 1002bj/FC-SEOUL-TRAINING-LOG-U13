@@ -588,6 +588,402 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
   opacity: 1;
   transform: translateX(0);
 }
+
+/* ---------------- 상단 가로 내비게이션 바 (지도자 전용) ---------------- */
+.topbar { border-bottom: 3px solid var(--red); }
+.topbar .brand { cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+.topbar button { white-space: nowrap; flex-shrink: 0; }
+
+#coachTopNav {
+  display: none;
+  background: #20232a;
+  border-bottom: 1px solid #333842;
+  padding: 0 20px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  position: sticky;
+  top: 52px;
+  z-index: 45;
+}
+#coachTopNav::-webkit-scrollbar { display: none; }
+.coach-topnav-inner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  max-width: 1440px;
+  margin: 0 auto;
+}
+.coach-nav-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+.coach-nav-tab i { font-size: 13px; color: #94a3b8; transition: color 0.16s ease; }
+.coach-nav-tab:hover { background: rgba(255,255,255,0.08); color: #ffffff; }
+.coach-nav-tab:hover i { color: #f8fafc; }
+.coach-nav-tab.active { background: #ffffff; color: #0f172a; box-shadow: 0 2px 6px rgba(0,0,0,0.25); }
+.coach-nav-tab.active i { color: var(--red); }
+
+/* 업데이트 배너: 상단 메뉴 바로 아래 배치 */
+#updateBanner {
+  display: none;
+  background: #f0f9ff;
+  border-bottom: 1px solid #bae6fd;
+  padding: 10px 20px;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+/* 바로 접속 테스트 복귀 배너 */
+#impersonateBanner {
+  display: none;
+  background: #1a1a1a;
+  color: #ffffff;
+  border-bottom: 2px solid var(--red);
+  padding: 8px 20px;
+  font-size: 12.5px;
+}
+.impersonate-inner {
+  max-width: 1440px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.impersonate-inner button {
+  background: var(--red);
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.impersonate-inner button:hover { opacity: 0.92; }
+
+/* 메인 상단 선수 선택 컨텍스트 바 (지도자 전용) */
+#coachPlayerBar {
+  display: none;
+  max-width: 1280px;
+  margin: 0 auto 14px auto;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px 14px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+}
+.coach-player-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.coach-player-bar-label {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--black);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.coach-player-bar-label i { color: var(--red); }
+#coachPlayerBar select {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 12.5px;
+  background: #f8fafc;
+  color: #0f172a;
+}
+#coachPlayerBar #playerSelect {
+  min-width: 190px;
+  font-weight: 700;
+  border-color: var(--red);
+  background: #ffffff;
+}
+.coach-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #f1f5f9;
+  padding: 3px;
+  border-radius: 7px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.coach-mode-seg button {
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 12px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.coach-mode-seg button:hover { color: #0f172a; }
+.coach-mode-seg button.active { background: var(--red); color: #ffffff; }
+.coach-mode-seg button.close-player { color: #64748b; padding: 6px 9px; }
+
+/* 지도자 전체 너비 모드 */
+.layout.full-width .sidebar { display: none !important; }
+.layout.full-width .main { width: 100%; }
+.layout.full-width .card { max-width: 1280px; }
+
+/* 졸업(보관) 데이터 & 통합 계정 관리 표 공통 */
+.mgmt-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.mgmt-stat {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 14px 16px;
+  background: #f8fafc;
+}
+.mgmt-stat .stat-lbl { font-size: 12px; color: #64748b; font-weight: 600; margin-bottom: 4px; }
+.mgmt-stat .stat-val { font-size: 24px; font-weight: 900; color: #0f172a; font-variant-numeric: tabular-nums; }
+.mgmt-stat.accent .stat-val { color: var(--red); }
+
+.mgmt-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.mgmt-filter-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: #f1f5f9;
+  padding: 3px;
+  border-radius: 7px;
+  flex-wrap: wrap;
+}
+.mgmt-filter-tabs button {
+  border: none;
+  background: transparent;
+  color: #475569;
+  padding: 6px 12px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mgmt-filter-tabs button.active { background: #ffffff; color: #0f172a; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+
+.mgmt-batch-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  color: #7f1d1d;
+}
+.data-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  background: #ffffff;
+}
+.data-grid th {
+  background: #f1f5f9;
+  color: #334155;
+  font-weight: 800;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  text-align: center;
+  white-space: nowrap;
+}
+.data-grid td {
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  color: #0f172a;
+  text-align: center;
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+.data-grid tbody tr:hover { background: #f8fafc; }
+
+.btn-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 6px;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+.btn-inline:hover { background: #f1f5f9; }
+.btn-inline-red { background: var(--red); border-color: var(--red); color: #ffffff; }
+.btn-inline-red:hover { background: #c50511; opacity: 1; }
+.btn-inline-black { background: var(--black); border-color: var(--black); color: #ffffff; }
+.btn-inline-black:hover { background: #333333; opacity: 1; }
+.btn-inline-green { background: #16a34a; border-color: #16a34a; color: #ffffff; }
+.btn-inline-green:hover { background: #15803d; opacity: 1; }
+
+.mgmt-split-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.mgmt-subbox {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 16px;
+  background: #ffffff;
+}
+.mgmt-subbox h3 {
+  margin: 0 0 12px 0;
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* ADMIN 전용 모달 공통 */
+.admin-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.65);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  z-index: 10050;
+}
+.admin-modal-backdrop.open { display: flex; }
+.admin-modal-box {
+  width: 100%;
+  max-width: 980px;
+  max-height: 90vh;
+  background: #ffffff;
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 25px 60px rgba(0,0,0,0.45);
+}
+.admin-modal-box.narrow { max-width: 460px; }
+.admin-modal-head {
+  background: #14161a;
+  color: #ffffff;
+  padding: 16px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 3px solid var(--red);
+  flex-shrink: 0;
+}
+.admin-modal-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.admin-modal-head h3 i { color: var(--red); }
+.admin-modal-close {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 20px;
+  cursor: pointer;
+  padding: 2px 6px;
+  line-height: 1;
+}
+.admin-modal-close:hover { color: #ffffff; }
+.admin-modal-body {
+  padding: 20px 22px;
+  overflow-y: auto;
+  flex: 1;
+}
+.admin-modal-foot {
+  padding: 12px 22px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.admin-info-box {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-size: 12.5px;
+  color: #334155;
+  line-height: 1.55;
+  margin-bottom: 18px;
+}
+.admin-section-title {
+  margin: 18px 0 8px 0;
+  font-size: 13.5px;
+  font-weight: 900;
+  color: var(--red);
+}
+.admin-section-title:first-of-type { margin-top: 0; }
+.admin-form-field { margin-bottom: 12px; }
+.admin-form-field label { display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 5px; }
+.admin-form-field input, .admin-form-field select {
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 13px;
+}
+@media (max-width: 768px) {
+  #coachTopNav { padding: 0 10px; top: 0; position: relative; }
+  .mgmt-split-grid { grid-template-columns: 1fr; }
+  .coach-mode-seg { margin-left: 0; width: 100%; }
+  .coach-player-bar-row { align-items: stretch; }
+  #coachPlayerBar #playerSelect { flex: 1; min-width: 0; }
+  .admin-modal-body { padding: 14px; }
+}
 </style>
 </head>
 <body>
@@ -655,36 +1051,54 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
 
 <div id="appScreen">
   <div class="topbar">
-    <div class="brand">FC SEOUL <span>TRAINING LOG U13</span></div>
+    <div class="brand" onclick="onBrandClick()" title="전체 대시보드로 이동">FC SEOUL <span>TRAINING LOG U13</span></div>
     <div class="userinfo">
       <img id="userAvatar" src="" style="width:26px; height:26px; border-radius:50%; object-fit:cover; display:none;">
       <span id="userLabel"></span>
+      <button id="btnRefreshData" onclick="refreshCurrentCoachData()" style="display:none;"><i class="fa fa-sync-alt"></i> 새로고침</button>
       <button id="btnExportExcel" onclick="exportExcel()"><i class="fa fa-file-excel"></i> 엑셀 내보내기</button>
       <button onclick="logout()">로그아웃</button>
     </div>
   </div>
 
-  <div class="layout">
-    <div class="sidebar" id="sidebar"></div>
-    <div class="main" id="mainArea">
-      <div id="dashboardWrapper" style="display:none;"><div id="dashboardCard" class="card" style="border-top:10px solid var(--red);"></div></div>
-      <div id="byTypeWrapper" style="display:none;"><div id="byTypeCard" class="card" style="border-top:10px solid var(--gold);"></div></div>
-      <div id="analyticsWrapper" style="display:none;"><div id="analyticsCard" class="card" style="border-top:10px solid var(--black);"></div></div>
-      <div id="journalWrapper" style="display:none;">
-        <div class="actions-row" id="journalActionsRow"></div>
-        <div id="journalCard"></div>
-      </div>
-      <div id="matchWrapper" style="display:none;"><div id="matchCard" class="card" style="border-top:10px solid var(--red); max-width: 900px;"></div></div>
-      <div id="diaryViewWrapper" style="display:none;"><div id="diaryViewCard"></div></div>
-      <div id="bugReportsWrapper" style="display:none;">
-        <div id="bugReportsCard" class="card" style="border-top:10px solid #ea580c; max-width:960px; margin:0 auto; background:white; padding:28px 32px; border-radius:14px; box-shadow:0 6px 20px rgba(0,0,0,0.06);"></div>
-      </div>
-      <div id="emptyMsg" class="empty">왼쪽에서 메뉴를 선택해보세요.</div>
+  <!-- 지도자 전용 상단 가로 내비게이션 바 -->
+  <nav id="coachTopNav" aria-label="지도자 메뉴">
+    <div class="coach-topnav-inner">
+      <button class="coach-nav-tab active" data-tab="dashboard" onclick="switchCoachTab('dashboard')">
+        <i class="fa fa-table-columns"></i> 전체 대시보드
+      </button>
+      <button class="coach-nav-tab" data-tab="analytics" onclick="switchCoachTab('analytics')">
+        <i class="fa fa-chart-pie"></i> 심층 분석
+      </button>
+      <button class="coach-nav-tab" data-tab="byType" onclick="switchCoachTab('byType')">
+        <i class="fa fa-layer-group"></i> 주기화별 보기
+      </button>
+      <button class="coach-nav-tab" data-tab="match" onclick="switchCoachTab('match')">
+        <i class="fa fa-futbol"></i> 경기 평가 관리
+      </button>
+      <button class="coach-nav-tab" data-tab="archive" onclick="switchCoachTab('archive')">
+        <i class="fa fa-box-archive"></i> 졸업(보관) 데이터
+      </button>
+      <button class="coach-nav-tab" data-tab="bugReports" onclick="switchCoachTab('bugReports')">
+        <i class="fa fa-bug"></i> 오류 제보 내역
+      </button>
+      <button class="coach-nav-tab" id="navTabAccountMgmt" data-tab="accountMgmt" style="display:none;" onclick="switchCoachTab('accountMgmt')">
+        <i class="fa fa-users-gear"></i> 통합 계정 · 선수 · 권한 관리
+      </button>
+    </div>
+  </nav>
+
+  <!-- 바로 접속 테스트 로그인 복귀 배너 -->
+  <div id="impersonateBanner">
+    <div class="impersonate-inner">
+      <span id="impersonateText">테스트 계정으로 접속 중입니다.</span>
+      <button onclick="returnToAdminAccount()"><i class="fa fa-arrow-rotate-left"></i> 관리자 계정으로 복귀</button>
     </div>
   </div>
 
-  <div id="updateBanner" style="display:none; background:#f0f9ff; border-top:1px solid #bae6fd; padding:10px 16px; font-size:13px; box-shadow:0 -1px 4px rgba(0,0,0,0.05); flex-shrink:0;">
-    <div style="max-width:1200px; margin:0 auto; display:flex; flex-direction:row; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+  <!-- 업데이트 안내 배너 (상단 메뉴 바로 아래 위치 유지) -->
+  <div id="updateBanner">
+    <div style="max-width:1280px; margin:0 auto; display:flex; flex-direction:row; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
       <div style="flex:1; min-width:260px;">
         <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px; flex-wrap:wrap;">
           <span style="background:#0284c7; color:#ffffff; font-size:10px; font-weight:bold; padding:2px 8px; border-radius:9999px; letter-spacing:0.3px;">업데이트 안내</span>
@@ -701,6 +1115,173 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
         <button onclick="hideUpdateBanner()" style="font-size:11px; color:#0369a1; background:#ffffff; border:1px solid #bae6fd; padding:5px 12px; border-radius:9999px; display:inline-flex; align-items:center; gap:4px; font-weight:600; cursor:pointer; box-shadow:0 1px 2px rgba(0,0,0,0.03); white-space:nowrap; transition:all 0.15s ease;" onmouseover="this.style.background='#e0f2fe'; this.style.color='#0c4a6e';" onmouseout="this.style.background='#ffffff'; this.style.color='#0369a1';">
           ✕ 7일간 안보기
         </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="layout" id="appLayout">
+    <div class="sidebar" id="sidebar"></div>
+    <div class="main" id="mainArea">
+      <!-- 지도자 메인 상단 선수 선택 컨텍스트 바 -->
+      <div id="coachPlayerBar">
+        <div class="coach-player-bar-row">
+          <span class="coach-player-bar-label"><i class="fa fa-user-check"></i> 선수 선택 (조회/피드백)</span>
+          <select id="coachCohortFilter" onchange="onCoachCohortFilterChange()" aria-label="선수 구분 필터">
+            <option value="active">현역 선수</option>
+            <option value="all">전체 선수 (졸업 포함)</option>
+          </select>
+          <select id="playerSelect" onchange="onPlayerChange()" aria-label="선수 선택">
+            <option value="">-- 선수를 선택하세요 --</option>
+          </select>
+          <div id="coachPlayerModeSeg" class="coach-mode-seg" style="display:none;">
+            <button id="topModeCycle" onclick="switchMode('cycle')">주기화 목록</button>
+            <button id="topModeMatch" onclick="switchMode('match')">경기 평가</button>
+            <button id="topModeDiary" onclick="switchMode('diary')">포토 일지</button>
+            <button class="close-player" onclick="clearSelectedPlayerToDashboard()" title="전체 대시보드로 돌아가기"><i class="fa fa-xmark"></i></button>
+          </div>
+        </div>
+      </div>
+
+      <div id="dashboardWrapper" style="display:none;"><div id="dashboardCard" class="card" style="border-top:10px solid var(--red);"></div></div>
+      <div id="byTypeWrapper" style="display:none;"><div id="byTypeCard" class="card" style="border-top:10px solid var(--gold);"></div></div>
+      <div id="analyticsWrapper" style="display:none;"><div id="analyticsCard" class="card" style="border-top:10px solid var(--black);"></div></div>
+      <div id="archiveWrapper" style="display:none;"><div id="archiveCard" class="card" style="border-top:10px solid #475569;"></div></div>
+      <div id="accountMgmtWrapper" style="display:none;"><div id="accountMgmtCard" class="card" style="border-top:10px solid var(--black);"></div></div>
+      <div id="journalWrapper" style="display:none;">
+        <div class="actions-row" id="journalActionsRow"></div>
+        <div id="journalCard"></div>
+      </div>
+      <div id="matchWrapper" style="display:none;"><div id="matchCard" class="card" style="border-top:10px solid var(--red); max-width: 960px;"></div></div>
+      <div id="diaryViewWrapper" style="display:none;"><div id="diaryViewCard"></div></div>
+      <div id="bugReportsWrapper" style="display:none;">
+        <div id="bugReportsCard" class="card" style="border-top:10px solid #ea580c; max-width:1080px; margin:0 auto; background:white; padding:28px 32px; border-radius:14px; box-shadow:0 6px 20px rgba(0,0,0,0.06);"></div>
+      </div>
+      <div id="emptyMsg" class="empty">상단 메뉴 또는 선수를 선택해보세요.</div>
+    </div>
+  </div>
+
+  <!-- ADMIN 전용 · 전체 계정 ID/PW 표 모달 -->
+  <div id="adminCredsModal" class="admin-modal-backdrop" onclick="if(event.target===this) closeAdminModal('adminCredsModal')">
+    <div class="admin-modal-box">
+      <div class="admin-modal-head">
+        <h3><i class="fa fa-key"></i> ADMIN 전용 · 전체 계정 ID/PW 표 (지도자 및 선수)</h3>
+        <button class="admin-modal-close" onclick="closeAdminModal('adminCredsModal')" aria-label="닫기">&times;</button>
+      </div>
+      <div class="admin-modal-body" id="adminCredsBody">불러오는 중...</div>
+      <div class="admin-modal-foot">
+        <button class="btn-inline btn-inline-red" style="padding:8px 22px;" onclick="closeAdminModal('adminCredsModal')">확인</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADMIN 전용 · 신규 선수/지도자 등록 모달 -->
+  <div id="adminCreateUserModal" class="admin-modal-backdrop" onclick="if(event.target===this) closeAdminModal('adminCreateUserModal')">
+    <div class="admin-modal-box narrow">
+      <div class="admin-modal-head">
+        <h3><i class="fa fa-user-plus"></i> 신규 선수 · 지도자 등록</h3>
+        <button class="admin-modal-close" onclick="closeAdminModal('adminCreateUserModal')" aria-label="닫기">&times;</button>
+      </div>
+      <div class="admin-modal-body">
+        <div class="admin-form-field">
+          <label>구분</label>
+          <select id="newAccRole"><option value="player">선수</option><option value="coach">지도자</option></select>
+        </div>
+        <div class="admin-form-field">
+          <label>기수 / 소속 연도</label>
+          <input type="text" id="newAccCohort" value="2027" placeholder="예: 2027">
+        </div>
+        <div class="admin-form-field">
+          <label>이름</label>
+          <input type="text" id="newAccName" placeholder="예: 홍길동">
+        </div>
+        <div class="admin-form-field">
+          <label>로그인 아이디 (ID)</label>
+          <input type="text" id="newAccId" placeholder="예: u13_2027_01">
+        </div>
+        <div class="admin-form-field">
+          <label>초기 비밀번호 (4자 이상)</label>
+          <input type="text" id="newAccPw" value="1234" placeholder="예: 1234">
+        </div>
+        <div class="admin-form-field">
+          <label>메모 (선택 · 포지션 등)</label>
+          <input type="text" id="newAccMemo" placeholder="예: FW / MF / GK">
+        </div>
+        <div id="newAccErr" style="color:var(--red); font-size:12px; font-weight:700; min-height:16px;"></div>
+      </div>
+      <div class="admin-modal-foot">
+        <button class="btn-inline" onclick="closeAdminModal('adminCreateUserModal')">취소</button>
+        <button class="btn-inline btn-inline-red" onclick="submitAdminCreateUser()">등록하기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADMIN 전용 · 비밀번호 재설정 모달 -->
+  <div id="adminResetPwModal" class="admin-modal-backdrop" onclick="if(event.target===this) closeAdminModal('adminResetPwModal')">
+    <div class="admin-modal-box narrow">
+      <div class="admin-modal-head">
+        <h3><i class="fa fa-lock"></i> 관리자 비밀번호 재설정</h3>
+        <button class="admin-modal-close" onclick="closeAdminModal('adminResetPwModal')" aria-label="닫기">&times;</button>
+      </div>
+      <div class="admin-modal-body">
+        <div id="resetPwTargetLabel" style="font-size:13px; font-weight:800; color:#0f172a; margin-bottom:12px;"></div>
+        <input type="hidden" id="resetPwTargetId">
+        <div class="admin-form-field">
+          <label>새 비밀번호 (4자 이상)</label>
+          <input type="text" id="resetPwInput" placeholder="새 비밀번호 입력">
+        </div>
+        <div id="resetPwErr" style="color:var(--red); font-size:12px; font-weight:700; min-height:16px;"></div>
+      </div>
+      <div class="admin-modal-foot">
+        <button class="btn-inline" onclick="closeAdminModal('adminResetPwModal')">취소</button>
+        <button class="btn-inline btn-inline-red" onclick="submitAdminResetPw()">비밀번호 저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADMIN 전용 · 일괄 졸업(보관) / 기수 변경 모달 -->
+  <div id="adminBatchArchiveModal" class="admin-modal-backdrop" onclick="if(event.target===this) closeAdminModal('adminBatchArchiveModal')">
+    <div class="admin-modal-box narrow">
+      <div class="admin-modal-head">
+        <h3><i class="fa fa-box-archive"></i> <span id="batchArchiveTitle">선택 선수 졸업(보관) 처리</span></h3>
+        <button class="admin-modal-close" onclick="closeAdminModal('adminBatchArchiveModal')" aria-label="닫기">&times;</button>
+      </div>
+      <div class="admin-modal-body">
+        <div id="batchArchiveSummary" class="admin-info-box" style="margin-bottom:14px;"></div>
+        <div class="admin-form-field">
+          <label id="batchArchiveYearLabel">졸업(보관) 연도 / 기수 태그</label>
+          <input type="text" id="batchArchiveYearInput" value="2026" placeholder="예: 2026">
+        </div>
+        <input type="hidden" id="batchArchiveMode" value="archive">
+      </div>
+      <div class="admin-modal-foot">
+        <button class="btn-inline" onclick="closeAdminModal('adminBatchArchiveModal')">취소</button>
+        <button class="btn-inline btn-inline-red" onclick="submitBatchArchive()">적용하기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADMIN 세션 재인증 모달 (새로고침 후 관리자 전용 기능 실행 시) -->
+  <div id="adminReauthModal" class="admin-modal-backdrop" onclick="if(event.target===this) closeAdminModal('adminReauthModal')">
+    <div class="admin-modal-box narrow">
+      <div class="admin-modal-head">
+        <h3><i class="fa fa-shield-halved"></i> 관리자 본인 확인</h3>
+        <button class="admin-modal-close" onclick="closeAdminModal('adminReauthModal')" aria-label="닫기">&times;</button>
+      </div>
+      <div class="admin-modal-body">
+        <div class="admin-info-box" style="margin-bottom:12px;">보안을 위해 관리자 전용 기능을 사용하기 전 비밀번호를 한 번 더 확인합니다.</div>
+        <div class="admin-form-field">
+          <label>관리자 아이디</label>
+          <input type="text" id="reauthAdminId" readonly style="background:#f1f5f9;">
+        </div>
+        <div class="admin-form-field">
+          <label>관리자 비밀번호</label>
+          <input type="password" id="reauthAdminPw" placeholder="비밀번호 입력" onkeydown="if(event.key==='Enter') submitAdminReauth()">
+        </div>
+        <div id="reauthErr" style="color:var(--red); font-size:12px; font-weight:700; min-height:16px;"></div>
+      </div>
+      <div class="admin-modal-foot">
+        <button class="btn-inline" onclick="closeAdminModal('adminReauthModal')">취소</button>
+        <button class="btn-inline btn-inline-red" onclick="submitAdminReauth()">확인</button>
       </div>
     </div>
   </div>
@@ -2697,12 +3278,16 @@ async function api(payload, silent){
         const tid = setTimeout(() => controller.abort(), timeoutMs);
         try {
           const url = `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}_t=${Date.now()}`;
+          const headers = {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+          };
+          if (typeof currentSessionToken === 'string' && currentSessionToken) {
+            headers['Authorization'] = `Bearer ${currentSessionToken}`;
+          }
           const res = await fetch(url, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json'
-            },
+            headers,
             body: JSON.stringify(payload),
             signal: controller.signal
           });
@@ -2988,6 +3573,9 @@ async function doLogin(){
 
     if (res && res.ok) { 
       err.innerText = '';
+      if (res.sessionToken) currentSessionToken = res.sessionToken;
+      adminReturnState = null;
+      updateImpersonateBanner();
       if(document.getElementById('saveIdCheck').checked) localStorage.setItem('tj_saved_id', id);
       else localStorage.removeItem('tj_saved_id');
       setUser(res.user); 
@@ -3045,8 +3633,21 @@ async function flushPendingSaves() {
 
 async function logout(){
   await flushPendingSaves();
-  currentUser = null; currentEntry = null; currentPlayerId = null;
+  if (currentSessionToken) {
+    try { api({ action: 'logout' }, true); } catch (e) {}
+  }
+  currentSessionToken = '';
+  adminReturnState = null;
+  pendingAdminRetry = null;
+  updateImpersonateBanner();
+  currentUser = null; currentEntry = null; currentPlayerId = null; currentPlayerName = '';
   localStorage.removeItem('tj_user');
+  const topNav = document.getElementById('coachTopNav');
+  if (topNav) topNav.style.display = 'none';
+  const playerBar = document.getElementById('coachPlayerBar');
+  if (playerBar) playerBar.style.display = 'none';
+  const btnRefresh = document.getElementById('btnRefreshData');
+  if (btnRefresh) btnRefresh.style.display = 'none';
   document.getElementById('appScreen').style.display = 'none';
   document.getElementById('loginScreen').style.display = 'flex';
   const bugBtn = document.getElementById('floatingBugBtn');
@@ -3067,17 +3668,38 @@ function enterApp(){
 
   document.getElementById('userLabel').innerText = `${currentUser.name} (${currentUser.role==='player'?'선수':'지도자'}${currentUser.isAdmin?' · 관리자':''})`;
   const btnExport = document.getElementById('btnExportExcel');
+  const btnRefresh = document.getElementById('btnRefreshData');
+  const topNav = document.getElementById('coachTopNav');
+  const playerBar = document.getElementById('coachPlayerBar');
+  const acctTab = document.getElementById('navTabAccountMgmt');
+  const layout = document.getElementById('appLayout');
+
+  updateImpersonateBanner();
+
   if (currentUser.role === 'player') { 
-    btnExport.style.display = 'none'; 
+    btnExport.style.display = 'none';
+    if (btnRefresh) btnRefresh.style.display = 'none';
+    if (topNav) topNav.style.display = 'none';
+    if (playerBar) playerBar.style.display = 'none';
+    if (acctTab) acctTab.style.display = 'none';
+    if (layout) layout.classList.remove('full-width');
     currentPlayerId = currentUser.id; currentPlayerName = currentUser.name; 
     renderPlayerSidebar(); 
   } else { 
-    btnExport.style.display = 'inline-block'; 
-    renderCoachSidebar(); 
-    showDashboard(); 
+    btnExport.style.display = 'inline-block';
+    if (btnRefresh) btnRefresh.style.display = 'inline-block';
+    if (topNav) topNav.style.display = 'block';
+    if (playerBar) playerBar.style.display = 'block';
+    if (acctTab) acctTab.style.display = currentUser.isAdmin ? 'inline-flex' : 'none';
+    if (layout) layout.classList.add('full-width');
+    currentPlayerId = '';
+    currentPlayerName = '';
+    loadCoachUsersAndDropdown();
+    // 지도자 계정 기본 홈 화면 = 전체 대시보드 (모든 현역 선수 현황 즉시 표시)
+    switchCoachTab('dashboard');
   }
 
-  // Initialize and display Update Banner if applicable
+  // Initialize and display Update Banner directly beneath top menu
   initUpdateBanner();
 }
 
@@ -3099,6 +3721,10 @@ async function checkApprovalStatus() {
 function showPendingScreen(){
   document.getElementById('userLabel').innerText = `${currentUser.name} (승인 대기 중)`;
   document.getElementById('sidebar').innerHTML = '';
+  const topNav = document.getElementById('coachTopNav');
+  if (topNav) topNav.style.display = 'none';
+  const playerBar = document.getElementById('coachPlayerBar');
+  if (playerBar) playerBar.style.display = 'none';
   hidePanels();
   document.getElementById('mainArea').innerHTML = `
     <div class="empty" style="color:white; display:block; padding-top:40px;">
@@ -3111,7 +3737,7 @@ function showPendingScreen(){
 }
 
 function hidePanels(){
-  ['journalWrapper','dashboardWrapper','byTypeWrapper','analyticsWrapper','matchWrapper','diaryViewWrapper','bugReportsWrapper','emptyMsg'].forEach(id => {
+  ['journalWrapper','dashboardWrapper','byTypeWrapper','analyticsWrapper','archiveWrapper','accountMgmtWrapper','matchWrapper','diaryViewWrapper','bugReportsWrapper','emptyMsg'].forEach(id => {
     const el = document.getElementById(id);
     if(el) el.style.display = 'none';
   });
@@ -3161,7 +3787,20 @@ async function switchMode(mode){
   if(btnCycle) btnCycle.classList.toggle('active', mode==='cycle');
   if(btnMatch) btnMatch.classList.toggle('active', mode==='match');
   if(btnDiary) btnDiary.classList.toggle('active', mode==='diary');
+  const tCycle = document.getElementById('topModeCycle');
+  const tMatch = document.getElementById('topModeMatch');
+  const tDiary = document.getElementById('topModeDiary');
+  if (tCycle) tCycle.classList.toggle('active', mode==='cycle');
+  if (tMatch) tMatch.classList.toggle('active', mode==='match');
+  if (tDiary) tDiary.classList.toggle('active', mode==='diary');
   currentEntry = null; 
+  if (currentUser && currentUser.role === 'coach') {
+    ensureCoachDetailSidebarShell();
+    const layout = document.getElementById('appLayout');
+    if (layout) layout.classList.remove('full-width');
+    const seg = document.getElementById('coachPlayerModeSeg');
+    if (seg) seg.style.display = currentPlayerId ? 'inline-flex' : 'none';
+  }
   if (mode === 'match') {
     if (currentUser && currentUser.role === 'coach') {
       matchFilterPlayer = currentPlayerId ? currentPlayerId : 'all';
@@ -4239,8 +4878,11 @@ async function showMatchEvaluations() {
   sidebarMode = 'match';
   const playerSel = document.getElementById('playerSelect');
   if (playerSel) playerSel.value = '';
-  const detailArea = document.getElementById('playerDetailArea');
-  if (detailArea) detailArea.innerHTML = '';
+  const seg = document.getElementById('coachPlayerModeSeg');
+  if (seg) seg.style.display = 'none';
+  if (currentUser && currentUser.role === 'coach') {
+    ensureCoachDetailSidebarShell();
+  }
   await showMatchEvaluation();
 }
 
@@ -4510,19 +5152,24 @@ function onMatchPlayerSelectChange() {
   currentPlayerName = pid ? (playersInfo[pid]?.name || sel.options[sel.selectedIndex].text) : '';
   matchFilterPlayer = pid || 'all';
 
-  // 좌측 사이드바 선수 선택 드롭다운 및 탭 동기화
+  // 상단 선수 선택 드롭다운 및 모드 전환 바 동기화
   const sidebarPlayerSel = document.getElementById('playerSelect');
   if (sidebarPlayerSel && sidebarPlayerSel.value !== pid) {
     sidebarPlayerSel.value = pid;
-    const area = document.getElementById('playerDetailArea');
-    if (area) {
-      if (pid) {
-        area.innerHTML = `<div class="mode-toggle" style="margin-top:14px;"><button id="modeCycle" onclick="switchMode('cycle')">📋 주기화 목록</button><button id="modeMatch" class="active" onclick="switchMode('match')">⚽ 경기 평가</button><button id="modeDiary" onclick="switchMode('diary')">📷 포토 일지</button></div><div id="sidebarBody"></div>`;
-        renderMatchSidebar();
-      } else {
-        area.innerHTML = '';
-      }
-    }
+  }
+  const seg = document.getElementById('coachPlayerModeSeg');
+  if (seg && currentUser && currentUser.role === 'coach') {
+    seg.style.display = pid ? 'inline-flex' : 'none';
+    const tCycle = document.getElementById('topModeCycle');
+    const tMatch = document.getElementById('topModeMatch');
+    const tDiary = document.getElementById('topModeDiary');
+    if (tCycle) tCycle.classList.remove('active');
+    if (tMatch) tMatch.classList.add('active');
+    if (tDiary) tDiary.classList.remove('active');
+  }
+  if (currentUser && currentUser.role === 'coach') {
+    ensureCoachDetailSidebarShell();
+    renderMatchSidebar();
   }
 
   const photo = (playersInfo[pid]||{}).photo || '';
@@ -4733,11 +5380,20 @@ function onFilterMatchPlayerChange(playerId) {
     const sidebarPlayerSel = document.getElementById('playerSelect');
     if (sidebarPlayerSel && sidebarPlayerSel.value !== playerId) {
       sidebarPlayerSel.value = playerId;
-      const area = document.getElementById('playerDetailArea');
-      if (area) {
-        area.innerHTML = `<div class="mode-toggle" style="margin-top:14px;"><button id="modeCycle" onclick="switchMode('cycle')">📋 주기화 목록</button><button id="modeMatch" class="active" onclick="switchMode('match')">⚽ 경기 평가</button><button id="modeDiary" onclick="switchMode('diary')">📷 포토 일지</button></div><div id="sidebarBody"></div>`;
-        renderMatchSidebar();
-      }
+    }
+    const seg = document.getElementById('coachPlayerModeSeg');
+    if (seg && currentUser && currentUser.role === 'coach') {
+      seg.style.display = 'inline-flex';
+      const tCycle = document.getElementById('topModeCycle');
+      const tMatch = document.getElementById('topModeMatch');
+      const tDiary = document.getElementById('topModeDiary');
+      if (tCycle) tCycle.classList.remove('active');
+      if (tMatch) tMatch.classList.add('active');
+      if (tDiary) tDiary.classList.remove('active');
+    }
+    if (currentUser && currentUser.role === 'coach') {
+      ensureCoachDetailSidebarShell();
+      renderMatchSidebar();
     }
     renderMatchSidebarList();
     const playerMatches = (matchEvaluationsCache || []).filter(m => m && m.playerId === playerId);
@@ -4754,9 +5410,14 @@ function onFilterMatchPlayerChange(playerId) {
     if (nameDisp) nameDisp.innerText = '선수를 선택하세요';
     const sidebarPlayerSel = document.getElementById('playerSelect');
     if (sidebarPlayerSel) sidebarPlayerSel.value = '';
-    const area = document.getElementById('playerDetailArea');
-    if (area) area.innerHTML = '';
-    renderMatchSidebarList();
+    const seg = document.getElementById('coachPlayerModeSeg');
+    if (seg) seg.style.display = 'none';
+    if (currentUser && currentUser.role === 'coach') {
+      ensureCoachDetailSidebarShell();
+      renderMatchSidebar();
+    } else {
+      renderMatchSidebarList();
+    }
   }
   renderMatchListArea();
 }
@@ -5297,88 +5958,1006 @@ async function deleteMatchEvaluation(matchId) {
   }
 }
 
-async function renderCoachSidebar() {
-  try {
-    const sb = document.getElementById('sidebar');
-    let baseHtml = `<button class="btn btn-black" onclick="showDashboard()"><i class="fa fa-table-columns"></i> 전체 대시보드</button><button class="btn btn-outline" onclick="showAnalytics()"><i class="fa fa-chart-pie"></i> 📊 심층 분석 대시보드</button><button class="btn btn-outline" onclick="showByType()"><i class="fa fa-layer-group"></i> 주기화별로 보기</button><button class="btn btn-outline" onclick="showMatchEvaluations()"><i class="fa fa-futbol"></i> ⚽ 경기 평가 관리</button><button class="btn btn-outline" onclick="showBugReportsView()" style="color:#ea580c; border-color:#fed7aa; background:#fff7ed; font-weight:800;"><i class="fa fa-bug"></i> 🐞 오류 제보 내역</button><hr style="margin: 18px 0; border:0; border-top: 1px dashed #cbd5e1;"><h3 style="margin-top:0;">선수 선택 (조회/피드백)</h3><div id="playerPickArea">목록을 불러오는 중입니다...</div>`;
-    sb.innerHTML = baseHtml;
-    const res = await api({ action:'listUsers' });
-    if (!res.ok) { document.getElementById('playerPickArea').innerHTML = `<div style="color:var(--red); font-size:12px;">오류: ${res.error}</div>`; return; }
-    const me = res.users ? res.users.find(u => u.id === currentUser.id) : null;
-    if (me) { currentUser.granted = me.granted; currentUser.isAdmin = me.isAdmin; localStorage.setItem('tj_user', JSON.stringify(currentUser)); }
-    if (currentUser.isAdmin) {
-      const pendingUsers = res.users.filter(u => u.granted === false && u.isAdmin === false);
-      sb.insertAdjacentHTML('beforeend', `<hr style="margin: 20px 0; border:0; border-top: 1px solid #cbd5e1;"><h3 style="margin-top:0;">가입 승인 대기</h3><div id="pendingArea"></div><hr style="margin: 15px 0; border:0; border-top: 1px dashed #cbd5e1;"><h3 style="margin-top:0;">권한 관리</h3><div id="permArea"></div><hr style="margin: 15px 0; border:0; border-top: 1px dashed #cbd5e1;"><h3 style="margin-top:0;">선수 계정 관리</h3><div id="playerMgmtArea"></div>`);
-      renderPendingPanel(pendingUsers); renderPermPanel(res.users.filter(u=>u.role==='coach')); 
+/* ---------- 🧭 상단 가로 메뉴 · 세션 · 기수 · 졸업 · ADMIN 관리 상태 ---------- */
+let currentSessionToken = '';
+let adminReturnState = null;
+let pendingAdminRetry = null;
+let activeCoachTab = 'dashboard';
+let coachUsersListCache = [];
+let archiveYearFilter = 'all';
+let archiveSearchText = '';
+let mgmtStatusFilter = 'active';
+let mgmtCohortFilter = 'all';
+let mgmtSearchText = '';
+let mgmtSelectedIds = new Set();
+let credsStatusFilter = 'all';
+let credsCohortFilter = 'all';
+let credsDataCache = { coaches: [], players: [] };
+let dashboardCohortFilter = 'active';
+let analyticsCohortFilter = 'active';
+let byTypeCohortFilter = 'active';
+
+function getCohortValue(u) {
+  return String((u && (u.cohort || u.archivedYear)) || '2026').trim() || '2026';
+}
+function getArchiveYearValue(u) {
+  return String((u && (u.archivedYear || u.cohort)) || '2026').trim() || '2026';
+}
+function getAllCohortYears(usersList) {
+  const years = new Set();
+  (usersList || []).forEach(u => {
+    if (u && u.role === 'player') {
+      if (u.cohort) years.add(String(u.cohort));
+      if (u.archivedYear) years.add(String(u.archivedYear));
     }
-    if (!currentUser.granted && !currentUser.isAdmin) { document.getElementById('playerPickArea').innerHTML = `<div style="font-size:12px; color:#b45309; background:#fffbeb; border:1px solid #f59e0b; padding:10px; border-radius:6px;">전체 선수 조회 권한이 없습니다.<br>관리자에게 권한 부여를 요청해주세요.</div>`; return; }
-    const players = res.users.filter(u => u.role === 'player');
-    players.forEach(p => playersInfo[p.id] = { name:p.name, photo:p.photo||'' });
-    const area = document.getElementById('playerPickArea');
-    if (!players.length) area.innerHTML = '<div style="font-size:11.5px; color:#94a3b8;">등록된 선수가 없습니다.</div>'; 
-    else area.innerHTML = `<select id="playerSelect" onchange="onPlayerChange()" style="font-weight:bold; border-color:var(--red);"><option value="">-- 선수를 선택하세요 --</option>${players.map(p=>`<option value="${p.id}">${p.name}</option>`).join('')}</select><div id="playerDetailArea"></div>`;
-    if (currentUser.isAdmin) renderPlayerMgmt(players); 
-  } catch (e) { console.error("Sidebar Rendering Error:", e); uiAlert("사이드바 로딩 중 오류가 발생했습니다.", "시스템 오류"); }
+  });
+  if (!years.size) years.add('2026');
+  return [...years].sort((a, b) => b.localeCompare(a));
+}
+function filterPlayersByCohortKey(players, key) {
+  if (!key || key === 'all') return players;
+  if (key === 'active') return players.filter(p => !p.archived);
+  if (key === 'archived') return players.filter(p => p.archived === true);
+  if (key.startsWith('year:')) {
+    const yr = key.slice(5);
+    return players.filter(p => p.archived === true && getArchiveYearValue(p) === yr);
+  }
+  return players.filter(p => getCohortValue(p) === key);
 }
 
-function renderPendingPanel(pending){
-  const el = document.getElementById('pendingArea');
-  if (!pending.length) { el.innerHTML = '<div style="font-size:11.5px; color:#94a3b8;">대기 중인 가입자가 없습니다.</div>'; return; }
-  el.innerHTML = pending.map(u => `<div class="perm-row"><span>${u.photo?`<img src="${u.photo}" style="width:18px;height:18px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:5px;">`:''}${u.name} (신청: ${u.role === 'player' ? '선수' : '지도자'})</span><span style="display:flex; gap:4px;"><button style="background:#0284c7" onclick="approveUser('${u.id}','player')">선수로 승인</button><button style="background:#16a34a" onclick="approveUser('${u.id}','coach')">지도자로 승인</button></span></div>`).join('');
+function updateImpersonateBanner() {
+  const banner = document.getElementById('impersonateBanner');
+  const textEl = document.getElementById('impersonateText');
+  if (!banner) return;
+  if (adminReturnState && currentUser) {
+    const roleTxt = currentUser.role === 'player' ? '선수' : (currentUser.isAdmin ? '관리자' : '지도자');
+    const archTxt = currentUser.archived ? ' · 졸업(보관)' : '';
+    if (textEl) textEl.innerText = `[바로 접속 테스트 중] ${currentUser.name} (${currentUser.id} · ${roleTxt}${archTxt})`;
+    banner.style.display = 'block';
+  } else {
+    banner.style.display = 'none';
+  }
 }
+
+function returnToAdminAccount() {
+  if (!adminReturnState) return;
+  currentUser = adminReturnState.user;
+  currentSessionToken = adminReturnState.token || '';
+  adminReturnState = null;
+  localStorage.setItem('tj_user', JSON.stringify(currentUser));
+  updateImpersonateBanner();
+  uiToast('관리자 계정으로 복귀했습니다.');
+  enterApp();
+}
+
+function onBrandClick() {
+  if (currentUser && currentUser.role === 'coach') {
+    switchCoachTab('dashboard');
+  }
+}
+
+async function refreshCurrentCoachData() {
+  if (!currentUser || currentUser.role !== 'coach') return;
+  loading(true, '최신 데이터를 불러오는 중...');
+  try {
+    clientReadCache.clear();
+  } catch (e) {}
+  const res = await api({ action: 'getAllData', requesterId: currentUser.id }, true);
+  loading(false);
+  if (res && res.ok) {
+    byTypeCache = res;
+    coachUsersListCache = res.users || [];
+    populateCoachPlayerDropdown();
+    uiToast('최신 데이터를 반영했습니다.');
+    if (activeCoachTab === 'dashboard') renderDashboardFromData(res);
+    else if (activeCoachTab === 'archive') renderArchiveTab();
+    else if (activeCoachTab === 'accountMgmt') renderAccountMgmtTab();
+    else if (activeCoachTab === 'analytics') showAnalytics();
+    else if (activeCoachTab === 'byType') showByType();
+    else if (activeCoachTab === 'bugReports') showBugReportsView();
+  } else {
+    uiToast('새로고침에 실패했습니다.', 'error');
+  }
+}
+
+function setActiveCoachNavTab(tab) {
+  activeCoachTab = tab;
+  document.querySelectorAll('#coachTopNav .coach-nav-tab').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-tab') === tab);
+  });
+}
+
+function ensureCoachDetailSidebarShell() {
+  const sb = document.getElementById('sidebar');
+  if (!sb) return;
+  if (!document.getElementById('sidebarBody')) {
+    sb.innerHTML = `<div id="playerDetailArea"><div id="sidebarBody"></div></div>`;
+  }
+}
+
+function setCoachFullWidthMode(isFull) {
+  const layout = document.getElementById('appLayout');
+  if (layout) layout.classList.toggle('full-width', Boolean(isFull));
+}
+
+async function switchCoachTab(tab) {
+  if (!currentUser || currentUser.role !== 'coach') return;
+  await flushPendingSaves();
+  setActiveCoachNavTab(tab);
+
+  const playerBar = document.getElementById('coachPlayerBar');
+  const seg = document.getElementById('coachPlayerModeSeg');
+
+  if (tab === 'dashboard') {
+    currentPlayerId = '';
+    currentPlayerName = '';
+    const sel = document.getElementById('playerSelect');
+    if (sel) sel.value = '';
+    if (seg) seg.style.display = 'none';
+    if (playerBar) playerBar.style.display = 'block';
+    setCoachFullWidthMode(true);
+    await showDashboard();
+  } else if (tab === 'analytics') {
+    currentPlayerId = '';
+    currentPlayerName = '';
+    if (seg) seg.style.display = 'none';
+    if (playerBar) playerBar.style.display = 'none';
+    setCoachFullWidthMode(true);
+    await showAnalytics();
+  } else if (tab === 'byType') {
+    currentPlayerId = '';
+    currentPlayerName = '';
+    if (seg) seg.style.display = 'none';
+    if (playerBar) playerBar.style.display = 'none';
+    setCoachFullWidthMode(true);
+    await showByType();
+  } else if (tab === 'match') {
+    if (playerBar) playerBar.style.display = 'block';
+    if (seg) seg.style.display = currentPlayerId ? 'inline-flex' : 'none';
+    ensureCoachDetailSidebarShell();
+    setCoachFullWidthMode(false);
+    await showMatchEvaluations();
+    renderMatchSidebar();
+  } else if (tab === 'archive') {
+    currentPlayerId = '';
+    currentPlayerName = '';
+    if (seg) seg.style.display = 'none';
+    if (playerBar) playerBar.style.display = 'none';
+    setCoachFullWidthMode(true);
+    await showArchiveTab();
+  } else if (tab === 'bugReports') {
+    currentPlayerId = '';
+    currentPlayerName = '';
+    if (seg) seg.style.display = 'none';
+    if (playerBar) playerBar.style.display = 'none';
+    setCoachFullWidthMode(true);
+    await showBugReportsView();
+  } else if (tab === 'accountMgmt') {
+    if (!currentUser.isAdmin) {
+      uiAlert('최고 관리자 전용 메뉴입니다.', '접근 제한');
+      return switchCoachTab('dashboard');
+    }
+    currentPlayerId = '';
+    currentPlayerName = '';
+    if (seg) seg.style.display = 'none';
+    if (playerBar) playerBar.style.display = 'none';
+    setCoachFullWidthMode(true);
+    await showAccountMgmtTab();
+  }
+}
+
+async function clearSelectedPlayerToDashboard() {
+  await switchCoachTab('dashboard');
+}
+
+async function loadCoachUsersAndDropdown() {
+  const res = await api({ action: 'listUsers' }, true);
+  if (!res || !res.ok || !Array.isArray(res.users)) return;
+  coachUsersListCache = res.users;
+  const me = res.users.find(u => u.id === currentUser.id);
+  if (me) {
+    currentUser.granted = me.granted;
+    currentUser.isAdmin = me.isAdmin;
+    localStorage.setItem('tj_user', JSON.stringify(currentUser));
+    const acctTab = document.getElementById('navTabAccountMgmt');
+    if (acctTab) acctTab.style.display = currentUser.isAdmin ? 'inline-flex' : 'none';
+  }
+  res.users.filter(u => u.role === 'player').forEach(p => {
+    playersInfo[p.id] = { name: p.name, photo: p.photo || '', cohort: getCohortValue(p), archived: p.archived === true, archivedYear: getArchiveYearValue(p) };
+  });
+  populateCoachPlayerDropdown();
+}
+
+function populateCoachPlayerDropdown() {
+  const cohortSel = document.getElementById('coachCohortFilter');
+  const playerSel = document.getElementById('playerSelect');
+  if (!playerSel) return;
+
+  const users = coachUsersListCache.length ? coachUsersListCache : (byTypeCache && byTypeCache.users ? byTypeCache.users : []);
+  const allPlayers = users.filter(u => u.role === 'player');
+  const archiveYears = [...new Set(allPlayers.filter(p => p.archived).map(p => getArchiveYearValue(p)))].sort((a, b) => b.localeCompare(a));
+
+  if (cohortSel) {
+    const prevVal = cohortSel.value || 'active';
+    let opts = `<option value="active">현역 선수</option>`;
+    archiveYears.forEach(yr => {
+      opts += `<option value="year:${esc(yr)}">${esc(yr)}년 졸업(보관)</option>`;
+    });
+    opts += `<option value="all">전체 선수 (졸업 포함)</option>`;
+    cohortSel.innerHTML = opts;
+    cohortSel.value = [...cohortSel.options].some(o => o.value === prevVal) ? prevVal : 'active';
+  }
+
+  const filterKey = cohortSel ? cohortSel.value : 'active';
+  const filtered = filterPlayersByCohortKey(allPlayers, filterKey)
+    .sort((a, b) => (a.archived ? 1 : 0) - (b.archived ? 1 : 0) || a.name.localeCompare(b.name, 'ko'));
+
+  const prevPlayer = currentPlayerId || playerSel.value || '';
+  playerSel.innerHTML = `<option value="">-- 선수를 선택하세요 (${filtered.length}명) --</option>` +
+    filtered.map(p => {
+      const label = p.archived ? `${p.name} (${getArchiveYearValue(p)} 졸업)` : p.name;
+      return `<option value="${esc(p.id)}">${esc(label)}</option>`;
+    }).join('');
+  if (prevPlayer && [...playerSel.options].some(o => o.value === prevPlayer)) {
+    playerSel.value = prevPlayer;
+  }
+}
+
+function onCoachCohortFilterChange() {
+  populateCoachPlayerDropdown();
+}
+
+async function renderCoachSidebar() {
+  await loadCoachUsersAndDropdown();
+  if (activeCoachTab === 'accountMgmt' && currentUser && currentUser.isAdmin) {
+    renderAccountMgmtTab();
+  } else if (activeCoachTab === 'archive') {
+    renderArchiveTab();
+  }
+}
+
+/* ---------- 🔐 관리자 세션 재인증 및 전용 API 헬퍼 ---------- */
+function openAdminModal(id) {
+  const el = document.getElementById(id);
+  if (el) el.classList.add('open');
+}
+function closeAdminModal(id) {
+  const el = document.getElementById(id);
+  if (el) el.classList.remove('open');
+}
+
+async function callAdminApi(payload, retryCallback = null) {
+  const res = await api(payload, true);
+  if (res && res.code === 'AUTH_REQUIRED') {
+    pendingAdminRetry = retryCallback || (() => callAdminApi(payload));
+    const idEl = document.getElementById('reauthAdminId');
+    const pwEl = document.getElementById('reauthAdminPw');
+    const errEl = document.getElementById('reauthErr');
+    if (idEl) idEl.value = currentUser ? currentUser.id : 'admin';
+    if (pwEl) pwEl.value = '';
+    if (errEl) errEl.innerText = '';
+    openAdminModal('adminReauthModal');
+    setTimeout(() => { if (pwEl) pwEl.focus(); }, 100);
+    return null;
+  }
+  return res;
+}
+
+async function submitAdminReauth() {
+  const id = (document.getElementById('reauthAdminId')?.value || '').trim();
+  const pw = document.getElementById('reauthAdminPw')?.value || '';
+  const errEl = document.getElementById('reauthErr');
+  if (!pw) { if (errEl) errEl.innerText = '비밀번호를 입력해주세요.'; return; }
+  if (errEl) errEl.innerText = '';
+  const res = await api({ action: 'login', id, pw }, true);
+  if (res && res.ok && res.sessionToken) {
+    currentSessionToken = res.sessionToken;
+    closeAdminModal('adminReauthModal');
+    uiToast('관리자 인증이 완료되었습니다.');
+    const fn = pendingAdminRetry;
+    pendingAdminRetry = null;
+    if (typeof fn === 'function') await fn();
+  } else {
+    if (errEl) errEl.innerText = res?.error || '비밀번호가 일치하지 않습니다.';
+  }
+}
+
 async function approveUser(targetId, role){
-  const res = await api({ action:'setRoleAndApprove', adminId: currentUser.id, targetId, role });
-  if (res.ok) { uiToast('승인이 완료되었습니다.'); renderCoachSidebar(); } else await uiAlert(res.error, '승인 오류');
+  const res = await callAdminApi({ action:'setRoleAndApprove', targetId, role, cohort: role === 'player' ? '2027' : '2026' }, () => approveUser(targetId, role));
+  if (!res) return;
+  if (res.ok) { uiToast('승인이 완료되었습니다.'); await refreshAccountDataAfterChange(); }
+  else await uiAlert(res.error || '승인 오류', '승인 오류');
 }
-function renderPermPanel(coaches){
-  document.getElementById('permArea').innerHTML = coaches.map(c => `<div class="perm-row"><span>${c.name} (${c.id})${c.isAdmin?' <b style="color:var(--red)">관리자</b>':''}</span>${c.isAdmin ? '' : `<button style="background:${c.granted?'#ef4444':'#16a34a'}" onclick="togglePermission('${c.id}', ${!c.granted})">${c.granted?'권한 회수':'권한 부여'}</button>`}</div>`).join('');
-}
+
 async function togglePermission(targetId, granted){
-  const res = await api({ action:'setPermission', adminId: currentUser.id, targetId, granted });
-  if (res.ok) renderCoachSidebar(); else await uiAlert(res.error, '권한 오류');
+  const res = await callAdminApi({ action:'setPermission', targetId, granted }, () => togglePermission(targetId, granted));
+  if (!res) return;
+  if (res.ok) { uiToast(granted ? '권한을 부여했습니다.' : '권한을 회수했습니다.'); await refreshAccountDataAfterChange(); }
+  else await uiAlert(res.error || '권한 오류', '권한 오류');
 }
-function renderPlayerMgmt(players){
-  const el = document.getElementById('playerMgmtArea');
-  if (!players.length) { el.innerHTML = '<div style="font-size:11.5px; color:#94a3b8;">등록된 선수가 없습니다.</div>'; return; }
-  el.innerHTML = players.map(p => `<div class="perm-row"><span>${p.photo?`<img src="${p.photo}" style="width:18px;height:18px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:5px;">`:''}${p.name} (${p.id})</span><button style="background:#ef4444" onclick="deletePlayerAccount('${p.id}','${esc(p.name)}')"><i class="fa fa-trash"></i></button></div>`).join('');
-}
+
 async function deletePlayerAccount(targetId, name){
-  if (!(await uiConfirm(`[${name}] 선수 계정을 삭제하시겠습니까?`, '계정 삭제'))) return;
-  const withEntries = await uiConfirm('일지 기록(주기화+포토일지)도 함께 삭제할까요?\n\n확인 = 전부 삭제\n취소 = 계정만 삭제', '기록 삭제 옵션');
-  const res = await api({ action:'deleteUser', adminId: currentUser.id, targetId, deleteEntries: withEntries });
-  if (res.ok) { await uiAlert('삭제되었습니다.', '삭제 완료'); renderCoachSidebar(); } else await uiAlert(res.error, '삭제 오류');
+  if (!(await uiConfirm(`[${name}] 계정을 삭제하시겠습니까?`, '계정 삭제'))) return;
+  const withEntries = await uiConfirm('일지 기록(주기화+경기평가+포토일지)도 함께 삭제할까요?\n\n확인 = 전부 삭제\n취소 = 계정만 삭제', '기록 삭제 옵션');
+  const res = await callAdminApi({ action:'deleteUser', targetId, deleteEntries: withEntries }, () => deletePlayerAccount(targetId, name));
+  if (!res) return;
+  if (res.ok) {
+    mgmtSelectedIds.delete(targetId);
+    uiToast('삭제되었습니다.');
+    await refreshAccountDataAfterChange();
+  } else await uiAlert(res.error || '삭제 오류', '삭제 오류');
+}
+
+async function refreshAccountDataAfterChange() {
+  try { clientReadCache.clear(); } catch (e) {}
+  const res = await api({ action: 'getAllData', requesterId: currentUser.id }, true);
+  if (res && res.ok) {
+    byTypeCache = res;
+    coachUsersListCache = res.users || [];
+    populateCoachPlayerDropdown();
+  }
+  if (activeCoachTab === 'accountMgmt') renderAccountMgmtTab();
+  if (activeCoachTab === 'archive') renderArchiveTab();
+  if (activeCoachTab === 'dashboard' && byTypeCache) renderDashboardFromData(byTypeCache);
+}
+
+/* ---------- 🎓 졸업(보관) 데이터 전용 탭 (모든 지도자 · 연도별 조회) ---------- */
+async function showArchiveTab() {
+  await flushPendingSaves();
+  hidePanels();
+  const wrap = document.getElementById('archiveWrapper');
+  if (wrap) wrap.style.display = 'block';
+  if (byTypeCache && byTypeCache.users) {
+    renderArchiveTab();
+  } else {
+    document.getElementById('archiveCard').innerHTML = '<div style="padding:20px 0;"><div class="dash-skeleton-cell" style="width:220px; height:24px; margin-bottom:14px;"></div><div class="dash-skeleton-cell" style="width:100%; height:140px;"></div></div>';
+  }
+  const res = await api({ action: 'getAllData', requesterId: currentUser.id }, true);
+  if (res && res.ok) {
+    byTypeCache = res;
+    coachUsersListCache = res.users || [];
+    populateCoachPlayerDropdown();
+    if (activeCoachTab === 'archive') renderArchiveTab();
+  }
+}
+
+function setArchiveYearFilter(yr) {
+  archiveYearFilter = yr;
+  renderArchiveTab();
+}
+function onArchiveSearchInput(val) {
+  archiveSearchText = String(val || '').trim().toLowerCase();
+  renderArchiveTab();
+}
+
+function renderArchiveTab() {
+  const card = document.getElementById('archiveCard');
+  if (!card || !byTypeCache || !byTypeCache.users) return;
+
+  const archivedPlayers = byTypeCache.users
+    .filter(u => u.role === 'player' && u.archived === true)
+    .sort((a, b) => getArchiveYearValue(b).localeCompare(getArchiveYearValue(a)) || a.name.localeCompare(b.name, 'ko'));
+
+  const years = [...new Set(archivedPlayers.map(p => getArchiveYearValue(p)))].sort((a, b) => b.localeCompare(a));
+  if (archiveYearFilter !== 'all' && !years.includes(archiveYearFilter)) {
+    archiveYearFilter = 'all';
+  }
+
+  const filtered = archivedPlayers.filter(p => {
+    if (archiveYearFilter !== 'all' && getArchiveYearValue(p) !== archiveYearFilter) return false;
+    if (archiveSearchText) {
+      const hay = `${p.name} ${p.id} ${p.memo || ''}`.toLowerCase();
+      if (!hay.includes(archiveSearchText)) return false;
+    }
+    return true;
+  });
+
+  const entryCounts = {}, matchCounts = {}, diaryCounts = {};
+  (byTypeCache.entries || []).forEach(e => { if (e.playerId) entryCounts[e.playerId] = (entryCounts[e.playerId] || 0) + 1; });
+  (byTypeCache.matches || []).forEach(m => { if (m.playerId) matchCounts[m.playerId] = (matchCounts[m.playerId] || 0) + 1; });
+  (byTypeCache.diaries || []).forEach(d => { if (d.playerId) diaryCounts[d.playerId] = (diaryCounts[d.playerId] || 0) + 1; });
+
+  const totalEntries = filtered.reduce((acc, p) => acc + (entryCounts[p.id] || 0), 0);
+  const totalMatches = filtered.reduce((acc, p) => acc + (matchCounts[p.id] || 0), 0);
+  const totalDiaries = filtered.reduce((acc, p) => acc + (diaryCounts[p.id] || 0), 0);
+
+  const yearTabsHtml = `<button class="${archiveYearFilter === 'all' ? 'active' : ''}" onclick="setArchiveYearFilter('all')">전체 연도 (${archivedPlayers.length})</button>` +
+    years.map(yr => {
+      const cnt = archivedPlayers.filter(p => getArchiveYearValue(p) === yr).length;
+      return `<button class="${archiveYearFilter === yr ? 'active' : ''}" onclick="setArchiveYearFilter('${esc(yr)}')">${esc(yr)}년 (${cnt})</button>`;
+    }).join('');
+
+  const rowsHtml = filtered.length ? filtered.map(p => {
+    const yr = getArchiveYearValue(p);
+    const ec = entryCounts[p.id] || 0;
+    const mc = matchCounts[p.id] || 0;
+    const dc = diaryCounts[p.id] || 0;
+    const latestEntry = (byTypeCache.entries || []).filter(e => e.playerId === p.id).sort((a, b) => new Date(b.weekStartDate || 0) - new Date(a.weekStartDate || 0))[0];
+    const latestDiary = (byTypeCache.diaries || []).filter(d => d.playerId === p.id).sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))[0];
+    const latestMatch = (byTypeCache.matches || []).filter(m => m.playerId === p.id).sort((a, b) => new Date(b.matchDate || b.createdAt || 0) - new Date(a.matchDate || a.createdAt || 0))[0];
+    return `<tr>
+      <td style="font-weight:700; color:#475569; white-space:nowrap;">${esc(yr)}년 졸업</td>
+      <td style="text-align:left; font-weight:800; white-space:nowrap;">
+        ${p.photo ? `<img src="${getDriveImgUrl(p.photo)}" style="width:24px;height:24px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:7px;">` : ''}${esc(p.name)}
+        <span style="color:#64748b; font-weight:500; font-size:11.5px;"> · ${esc(p.id)}</span>
+      </td>
+      <td>${ec}건</td>
+      <td>${mc}건</td>
+      <td>${dc}건</td>
+      <td style="white-space:nowrap;">
+        <div style="display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:center;">
+          <button class="btn-inline" onclick="openArchivedPlayerView('${esc(p.id)}','${esc(p.name)}','cycle','${latestEntry ? esc(latestEntry.type) : 'pass'}','${latestEntry ? esc(latestEntry.entryId) : ''}')">주기화 보기</button>
+          <button class="btn-inline" onclick="openArchivedPlayerView('${esc(p.id)}','${esc(p.name)}','match','','${latestMatch ? esc(latestMatch.id || latestMatch.matchId) : ''}')">경기 평가</button>
+          <button class="btn-inline" onclick="openArchivedPlayerView('${esc(p.id)}','${esc(p.name)}','diary','','${latestDiary ? esc(formatDateLocal(latestDiary.date)) : ''}')">포토 일지</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="6" style="padding:36px 16px; color:#64748b; text-align:center;">
+    ${archivedPlayers.length ? '선택한 연도/검색어에 해당하는 졸업 선수가 없습니다.' : '아직 졸업(보관) 처리된 선수가 없습니다.'}
+    ${currentUser && currentUser.isAdmin ? `<div style="margin-top:10px;"><button class="btn-inline btn-inline-black" onclick="switchCoachTab('accountMgmt')">통합 계정 관리에서 선수 졸업(보관) 처리하기</button></div>` : ''}
+  </td></tr>`;
+
+  card.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:14px;">
+      <div>
+        <h2 style="margin:0 0 4px;">졸업(보관) 데이터</h2>
+        <div style="font-size:12.5px; color:#64748b;">졸업 처리된 선수의 주기화 일지 · 경기 평가 · 포토 일지를 연도별로 조회할 수 있습니다. (졸업 계정은 선수 로그인 차단)</div>
+      </div>
+    </div>
+    <div class="mgmt-summary-grid">
+      <div class="mgmt-stat accent"><div class="stat-lbl">${archiveYearFilter === 'all' ? '전체 졸업(보관) 인원' : `${esc(archiveYearFilter)}년 졸업 인원`}</div><div class="stat-val">${filtered.length}명</div></div>
+      <div class="mgmt-stat"><div class="stat-lbl">보관 주기화 일지</div><div class="stat-val">${totalEntries}건</div></div>
+      <div class="mgmt-stat"><div class="stat-lbl">보관 경기 평가</div><div class="stat-val">${totalMatches}건</div></div>
+      <div class="mgmt-stat"><div class="stat-lbl">보관 포토 일지</div><div class="stat-val">${totalDiaries}건</div></div>
+    </div>
+    <div class="mgmt-toolbar">
+      <div class="mgmt-filter-tabs">${yearTabsHtml}</div>
+      <input type="text" value="${esc(archiveSearchText)}" placeholder="선수 이름 또는 아이디 검색" oninput="onArchiveSearchInput(this.value)" style="height:36px; padding:0 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; min-width:220px;">
+    </div>
+    <div class="table-responsive">
+      <table class="data-grid" style="min-width:680px;">
+        <thead>
+          <tr>
+            <th>졸업 연도</th>
+            <th style="text-align:left;">선수 · 아이디</th>
+            <th>주기화 일지</th>
+            <th>경기 평가</th>
+            <th>포토 일지</th>
+            <th>기록 열람</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>`;
+}
+
+async function openArchivedPlayerView(playerId, playerName, mode, type, refId) {
+  const cohortSel = document.getElementById('coachCohortFilter');
+  if (cohortSel) {
+    cohortSel.value = 'all';
+    populateCoachPlayerDropdown();
+  }
+  const playerBar = document.getElementById('coachPlayerBar');
+  if (playerBar) playerBar.style.display = 'block';
+  const seg = document.getElementById('coachPlayerModeSeg');
+  if (seg) seg.style.display = 'inline-flex';
+  ensureCoachDetailSidebarShell();
+  setCoachFullWidthMode(false);
+
+  currentPlayerId = playerId;
+  currentPlayerName = playerName;
+  const playerSel = document.getElementById('playerSelect');
+  if (playerSel) playerSel.value = playerId;
+
+  if (mode === 'cycle') {
+    if (refId) {
+      openDashboardEntry(playerId, playerName, type || 'pass', refId);
+    } else {
+      sidebarMode = 'cycle';
+      currentType = type || 'pass';
+      await switchMode('cycle');
+    }
+  } else if (mode === 'match') {
+    await openDashboardMatch(playerId, playerName, refId || null);
+  } else if (mode === 'diary') {
+    if (refId) {
+      await openDashboardDiary(playerId, playerName, refId);
+    } else {
+      await switchMode('diary');
+    }
+  }
+}
+
+/* ---------- ⚙️ 통합 계정 · 선수 · 권한 관리 탭 (ADMIN 전용) ---------- */
+async function showAccountMgmtTab() {
+  if (!currentUser || !currentUser.isAdmin) return;
+  await flushPendingSaves();
+  hidePanels();
+  const wrap = document.getElementById('accountMgmtWrapper');
+  if (wrap) wrap.style.display = 'block';
+  if (byTypeCache && byTypeCache.users) {
+    renderAccountMgmtTab();
+  } else {
+    document.getElementById('accountMgmtCard').innerHTML = '<div style="padding:20px 0;"><div class="dash-skeleton-cell" style="width:240px; height:24px; margin-bottom:14px;"></div><div class="dash-skeleton-cell" style="width:100%; height:180px;"></div></div>';
+  }
+  const res = await api({ action: 'getAllData', requesterId: currentUser.id }, true);
+  if (res && res.ok) {
+    byTypeCache = res;
+    coachUsersListCache = res.users || [];
+    populateCoachPlayerDropdown();
+    if (activeCoachTab === 'accountMgmt') renderAccountMgmtTab();
+  }
+}
+
+function setMgmtStatusFilter(st) {
+  mgmtStatusFilter = st;
+  mgmtSelectedIds.clear();
+  renderAccountMgmtTab();
+}
+function onMgmtCohortFilterChange(val) {
+  mgmtCohortFilter = val;
+  mgmtSelectedIds.clear();
+  renderAccountMgmtTab();
+}
+function onMgmtSearchInput(val) {
+  mgmtSearchText = String(val || '').trim().toLowerCase();
+  renderAccountMgmtTab();
+}
+function toggleMgmtSelect(id, checked) {
+  if (checked) mgmtSelectedIds.add(id);
+  else mgmtSelectedIds.delete(id);
+  updateMgmtBatchBar();
+}
+function toggleMgmtSelectAll(checked) {
+  document.querySelectorAll('.mgmt-row-check').forEach(cb => {
+    cb.checked = checked;
+    if (checked) mgmtSelectedIds.add(cb.value);
+    else mgmtSelectedIds.delete(cb.value);
+  });
+  updateMgmtBatchBar();
+}
+function updateMgmtBatchBar() {
+  const bar = document.getElementById('mgmtBatchBar');
+  const cnt = document.getElementById('mgmtSelectedCount');
+  if (!bar) return;
+  const size = mgmtSelectedIds.size;
+  bar.style.display = size > 0 ? 'flex' : 'none';
+  if (cnt) cnt.innerText = `${size}명 선택됨`;
+}
+
+function renderAccountMgmtTab() {
+  const card = document.getElementById('accountMgmtCard');
+  if (!card || !byTypeCache || !byTypeCache.users) return;
+
+  const users = byTypeCache.users;
+  const allPlayers = users.filter(u => u.role === 'player' && !u.isAdmin);
+  const activePlayers = allPlayers.filter(u => !u.archived);
+  const archivedPlayers = allPlayers.filter(u => u.archived === true);
+  const coaches = users.filter(u => u.role === 'coach' || u.isAdmin);
+  const pending = users.filter(u => u.granted === false && u.isAdmin === false);
+  const cohorts = getAllCohortYears(users);
+
+  const entryCounts = {}, matchCounts = {}, diaryCounts = {};
+  (byTypeCache.entries || []).forEach(e => { if (e.playerId) entryCounts[e.playerId] = (entryCounts[e.playerId] || 0) + 1; });
+  (byTypeCache.matches || []).forEach(m => { if (m.playerId) matchCounts[m.playerId] = (matchCounts[m.playerId] || 0) + 1; });
+  (byTypeCache.diaries || []).forEach(d => { if (d.playerId) diaryCounts[d.playerId] = (diaryCounts[d.playerId] || 0) + 1; });
+
+  const filteredPlayers = allPlayers.filter(p => {
+    if (mgmtStatusFilter === 'active' && p.archived) return false;
+    if (mgmtStatusFilter === 'archived' && !p.archived) return false;
+    if (mgmtCohortFilter !== 'all' && getCohortValue(p) !== mgmtCohortFilter && getArchiveYearValue(p) !== mgmtCohortFilter) return false;
+    if (mgmtSearchText) {
+      const hay = `${p.name} ${p.id} ${p.memo || ''}`.toLowerCase();
+      if (!hay.includes(mgmtSearchText)) return false;
+    }
+    return true;
+  }).sort((a, b) => (a.archived ? 1 : 0) - (b.archived ? 1 : 0) || getCohortValue(b).localeCompare(getCohortValue(a)) || a.name.localeCompare(b.name, 'ko'));
+
+  const pendingHtml = pending.length ? pending.map(u => `
+    <div class="perm-row" style="gap:8px; flex-wrap:wrap;">
+      <span style="font-weight:700;">${esc(u.name)} <span style="color:#64748b; font-weight:500;">(${esc(u.id)} · 신청: ${u.role === 'player' ? '선수' : '지도자'})</span></span>
+      <span style="display:inline-flex; gap:6px;">
+        <button class="btn-inline" style="color:#0284c7; border-color:#7dd3fc;" onclick="approveUser('${esc(u.id)}','player')">선수로 승인</button>
+        <button class="btn-inline btn-inline-green" onclick="approveUser('${esc(u.id)}','coach')">지도자로 승인</button>
+      </span>
+    </div>`).join('') : '<div style="font-size:12.5px; color:#94a3b8;">대기 중인 가입자가 없습니다.</div>';
+
+  const permHtml = coaches.map(c => `
+    <div class="perm-row" style="gap:8px; flex-wrap:wrap;">
+      <span style="font-weight:700;">${esc(c.name)} <span style="color:#64748b; font-weight:500;">(${esc(c.id)})</span>${c.isAdmin ? ' · <span style="color:var(--red);">관리자</span>' : ''}</span>
+      ${c.isAdmin ? '' : `<button class="btn-inline ${c.granted ? 'btn-inline-red' : 'btn-inline-green'}" onclick="togglePermission('${esc(c.id)}', ${!c.granted})">${c.granted ? '권한 회수' : '권한 부여'}</button>`}
+    </div>`).join('');
+
+  const rowsHtml = filteredPlayers.length ? filteredPlayers.map(p => {
+    const isChecked = mgmtSelectedIds.has(p.id);
+    const cohort = getCohortValue(p);
+    const statusTxt = p.archived ? `<span style="color:#475569; font-weight:700;">${esc(getArchiveYearValue(p))} 졸업(보관)</span>` : `<span style="color:#16a34a; font-weight:700;">현역</span>`;
+    const ec = entryCounts[p.id] || 0;
+    const mc = matchCounts[p.id] || 0;
+    const dc = diaryCounts[p.id] || 0;
+    return `<tr>
+      <td style="width:40px;"><input type="checkbox" class="mgmt-row-check" value="${esc(p.id)}" ${isChecked ? 'checked' : ''} onchange="toggleMgmtSelect('${esc(p.id)}', this.checked)" style="width:16px; height:16px; cursor:pointer;"></td>
+      <td style="font-weight:700; white-space:nowrap;">${esc(cohort)}년 · ${statusTxt}</td>
+      <td style="text-align:left; font-weight:800; white-space:nowrap;">
+        ${p.photo ? `<img src="${getDriveImgUrl(p.photo)}" style="width:22px;height:22px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px;">` : ''}${esc(p.name)}
+        <span style="color:#64748b; font-weight:500; font-size:11.5px;"> · ${esc(p.id)}</span>
+        ${p.memo ? `<span style="color:#64748b; font-weight:500; font-size:11px;"> · ${esc(p.memo)}</span>` : ''}
+      </td>
+      <td style="white-space:nowrap;">주기화 ${ec} · 경기 ${mc} · 포토 ${dc}</td>
+      <td style="white-space:nowrap;">
+        <div style="display:inline-flex; gap:5px; flex-wrap:wrap; justify-content:center;">
+          ${p.archived
+            ? `<button class="btn-inline btn-inline-green" onclick="singleRestorePlayer('${esc(p.id)}','${esc(p.name)}')">복원</button>`
+            : `<button class="btn-inline btn-inline-black" onclick="openBatchArchiveModal('archive',['${esc(p.id)}'],'${esc(cohort)}')">졸업(보관)</button>`}
+          <button class="btn-inline" onclick="openAdminResetPwModal('${esc(p.id)}','${esc(p.name)}')">PW 재설정</button>
+          <button class="btn-inline" style="color:var(--red); border-color:#fecaca;" onclick="deletePlayerAccount('${esc(p.id)}','${esc(p.name)}')"><i class="fa fa-trash"></i></button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="5" style="padding:32px; color:#94a3b8; text-align:center;">조건에 해당하는 선수가 없습니다.</td></tr>`;
+
+  card.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:18px;">
+      <div>
+        <h2 style="margin:0 0 4px;">통합 계정 · 선수 · 권한 관리</h2>
+        <div style="font-size:12.5px; color:#64748b;">2026년 선수 졸업(보관) 및 데이터 영구 보존, 2027년 신입 선수 등록, 지도자 권한 및 전체 계정 ID/PW를 관리합니다.</div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn-inline btn-inline-black" style="padding:9px 14px;" onclick="openAdminCredsModal()"><i class="fa fa-key" style="color:#ef4444;"></i> ADMIN 전체 계정 ID/PW 표</button>
+        <button class="btn-inline btn-inline-red" style="padding:9px 14px;" onclick="openAdminCreateUserModal()"><i class="fa fa-user-plus"></i> 신규 선수(2027) 등록</button>
+      </div>
+    </div>
+
+    <div class="mgmt-summary-grid">
+      <div class="mgmt-stat" style="cursor:pointer;" onclick="setMgmtStatusFilter('active')"><div class="stat-lbl">현역 선수</div><div class="stat-val" style="color:#16a34a;">${activePlayers.length}명</div></div>
+      <div class="mgmt-stat" style="cursor:pointer;" onclick="setMgmtStatusFilter('archived')"><div class="stat-lbl">졸업(보관) 선수</div><div class="stat-val" style="color:#475569;">${archivedPlayers.length}명</div></div>
+      <div class="mgmt-stat"><div class="stat-lbl">지도자 계정</div><div class="stat-val">${coaches.length}명</div></div>
+      <div class="mgmt-stat accent"><div class="stat-lbl">가입 승인 대기</div><div class="stat-val">${pending.length}명</div></div>
+    </div>
+
+    <div class="mgmt-split-grid">
+      <div class="mgmt-subbox">
+        <h3>가입 승인 대기 <span style="font-size:12px; color:#64748b; font-weight:600;">${pending.length}건</span></h3>
+        ${pendingHtml}
+      </div>
+      <div class="mgmt-subbox">
+        <h3>지도자 권한 관리 <span style="font-size:12px; color:#64748b; font-weight:600;">${coaches.length}명</span></h3>
+        ${permHtml}
+      </div>
+    </div>
+
+    <h3 style="margin:0 0 10px; font-size:15px; font-weight:800; color:#0f172a;">선수 기수 · 졸업(보관) 관리</h3>
+    <div class="mgmt-toolbar">
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+        <div class="mgmt-filter-tabs">
+          <button class="${mgmtStatusFilter === 'active' ? 'active' : ''}" onclick="setMgmtStatusFilter('active')">현역 (${activePlayers.length})</button>
+          <button class="${mgmtStatusFilter === 'archived' ? 'active' : ''}" onclick="setMgmtStatusFilter('archived')">졸업·보관 (${archivedPlayers.length})</button>
+          <button class="${mgmtStatusFilter === 'all' ? 'active' : ''}" onclick="setMgmtStatusFilter('all')">전체 (${allPlayers.length})</button>
+        </div>
+        <select onchange="onMgmtCohortFilterChange(this.value)" style="height:36px; padding:0 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px;">
+          <option value="all" ${mgmtCohortFilter === 'all' ? 'selected' : ''}>전체 기수</option>
+          ${cohorts.map(y => `<option value="${esc(y)}" ${mgmtCohortFilter === y ? 'selected' : ''}>${esc(y)}년</option>`).join('')}
+        </select>
+      </div>
+      <input type="text" value="${esc(mgmtSearchText)}" placeholder="선수 이름 · 아이디 · 메모 검색" oninput="onMgmtSearchInput(this.value)" style="height:36px; padding:0 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; min-width:220px;">
+    </div>
+
+    <div id="mgmtBatchBar" class="mgmt-batch-bar" style="display:${mgmtSelectedIds.size > 0 ? 'flex' : 'none'};">
+      <strong id="mgmtSelectedCount">${mgmtSelectedIds.size}명 선택됨</strong>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button class="btn-inline btn-inline-black" onclick="openBatchArchiveModal('archive', [...mgmtSelectedIds], '2026')">선택 선수 졸업(보관) 처리</button>
+        <button class="btn-inline btn-inline-green" onclick="batchRestoreSelected()">선택 선수 현역 복원</button>
+        <button class="btn-inline" onclick="openBatchArchiveModal('cohort', [...mgmtSelectedIds], '2027')">기수 태그 변경</button>
+      </div>
+    </div>
+
+    <div class="table-responsive">
+      <table class="data-grid" style="min-width:740px;">
+        <thead>
+          <tr>
+            <th style="width:40px;"><input type="checkbox" onchange="toggleMgmtSelectAll(this.checked)" style="width:16px; height:16px; cursor:pointer;" aria-label="전체 선택"></th>
+            <th>기수 · 상태</th>
+            <th style="text-align:left;">선수 · 아이디</th>
+            <th>보관 데이터</th>
+            <th>관리</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>`;
+}
+
+let pendingBatchIds = [];
+function openBatchArchiveModal(mode, targetIds, defaultYear) {
+  if (!targetIds || !targetIds.length) { uiToast('선수를 먼저 선택해주세요.', 'info'); return; }
+  pendingBatchIds = targetIds;
+  document.getElementById('batchArchiveMode').value = mode;
+  document.getElementById('batchArchiveYearInput').value = defaultYear || '2026';
+  const titleEl = document.getElementById('batchArchiveTitle');
+  const lblEl = document.getElementById('batchArchiveYearLabel');
+  const sumEl = document.getElementById('batchArchiveSummary');
+  if (mode === 'cohort') {
+    titleEl.innerText = '기수 태그 변경';
+    lblEl.innerText = '변경할 기수 연도 (예: 2027)';
+    sumEl.innerText = `선택된 ${targetIds.length}명의 기수 태그를 변경합니다. 모든 기록은 그대로 유지됩니다.`;
+  } else {
+    titleEl.innerText = '선택 선수 졸업(보관) 처리';
+    lblEl.innerText = '졸업(보관) 연도 태그 (예: 2026)';
+    sumEl.innerText = `선택된 ${targetIds.length}명을 졸업(보관) 처리합니다. 주기화·경기평가·포토일지 기록은 영구 보관되며, 해당 선수의 로그인은 차단됩니다.`;
+  }
+  openAdminModal('adminBatchArchiveModal');
+}
+
+async function submitBatchArchive() {
+  const mode = document.getElementById('batchArchiveMode').value;
+  const yr = (document.getElementById('batchArchiveYearInput').value || '').trim();
+  if (!yr) { uiToast('연도 태그를 입력해주세요.', 'error'); return; }
+  const payload = mode === 'cohort'
+    ? { action: 'adminBatchArchive', targetIds: pendingBatchIds, cohort: yr }
+    : { action: 'adminBatchArchive', targetIds: pendingBatchIds, archived: true, cohort: yr, archivedYear: yr };
+  const res = await callAdminApi(payload, () => submitBatchArchive());
+  if (!res) return;
+  if (res.ok) {
+    closeAdminModal('adminBatchArchiveModal');
+    mgmtSelectedIds.clear();
+    uiToast(mode === 'cohort' ? `${res.updatedCount}명의 기수를 ${yr}년으로 변경했습니다.` : `${res.updatedCount}명을 ${yr}년 졸업(보관) 처리했습니다.`);
+    await refreshAccountDataAfterChange();
+  } else {
+    await uiAlert(res.error || '처리 중 오류가 발생했습니다.', '오류');
+  }
+}
+
+async function batchRestoreSelected() {
+  const ids = [...mgmtSelectedIds];
+  if (!ids.length) return;
+  if (!(await uiConfirm(`선택된 ${ids.length}명을 다시 현역으로 복원하시겠습니까?\n복원 시 해당 계정의 로그인이 다시 허용됩니다.`, '현역 복원'))) return;
+  const res = await callAdminApi({ action: 'adminBatchArchive', targetIds: ids, archived: false }, () => batchRestoreSelected());
+  if (!res) return;
+  if (res.ok) {
+    mgmtSelectedIds.clear();
+    uiToast(`${res.updatedCount}명을 현역으로 복원했습니다.`);
+    await refreshAccountDataAfterChange();
+  } else await uiAlert(res.error || '복원 오류', '오류');
+}
+
+async function singleRestorePlayer(targetId, name) {
+  if (!(await uiConfirm(`[${name}] 선수를 다시 현역으로 복원하시겠습니까?`, '현역 복원'))) return;
+  const res = await callAdminApi({ action: 'adminBatchArchive', targetIds: [targetId], archived: false }, () => singleRestorePlayer(targetId, name));
+  if (!res) return;
+  if (res.ok) {
+    uiToast(`[${name}] 선수를 현역으로 복원했습니다.`);
+    await refreshAccountDataAfterChange();
+  } else await uiAlert(res.error || '복원 오류', '오류');
+}
+
+function openAdminCreateUserModal() {
+  document.getElementById('newAccRole').value = 'player';
+  document.getElementById('newAccCohort').value = '2027';
+  document.getElementById('newAccName').value = '';
+  document.getElementById('newAccId').value = '';
+  document.getElementById('newAccPw').value = '1234';
+  document.getElementById('newAccMemo').value = '';
+  document.getElementById('newAccErr').innerText = '';
+  openAdminModal('adminCreateUserModal');
+}
+
+async function submitAdminCreateUser() {
+  const role = document.getElementById('newAccRole').value;
+  const cohort = (document.getElementById('newAccCohort').value || '2027').trim();
+  const name = (document.getElementById('newAccName').value || '').trim();
+  const id = (document.getElementById('newAccId').value || '').trim();
+  const pw = (document.getElementById('newAccPw').value || '').trim();
+  const memo = (document.getElementById('newAccMemo').value || '').trim();
+  const errEl = document.getElementById('newAccErr');
+  errEl.innerText = '';
+  if (!name || !id || !pw) { errEl.innerText = '이름, 아이디, 비밀번호를 모두 입력해주세요.'; return; }
+  const res = await callAdminApi({ action: 'adminCreateUser', role, cohort, name, id, pw, memo }, () => submitAdminCreateUser());
+  if (!res) return;
+  if (res.ok) {
+    closeAdminModal('adminCreateUserModal');
+    uiToast(`[${name}] 계정을 등록했습니다.`);
+    await refreshAccountDataAfterChange();
+  } else {
+    errEl.innerText = res.error || '등록 실패';
+  }
+}
+
+function openAdminResetPwModal(targetId, targetName) {
+  document.getElementById('resetPwTargetId').value = targetId;
+  document.getElementById('resetPwTargetLabel').innerText = `대상 계정: ${targetName} (${targetId})`;
+  document.getElementById('resetPwInput').value = '';
+  document.getElementById('resetPwErr').innerText = '';
+  openAdminModal('adminResetPwModal');
+  setTimeout(() => document.getElementById('resetPwInput')?.focus(), 100);
+}
+
+async function submitAdminResetPw() {
+  const targetId = document.getElementById('resetPwTargetId').value;
+  const newPw = (document.getElementById('resetPwInput').value || '').trim();
+  const errEl = document.getElementById('resetPwErr');
+  errEl.innerText = '';
+  if (newPw.length < 4) { errEl.innerText = '비밀번호는 4자 이상 입력해주세요.'; return; }
+  const res = await callAdminApi({ action: 'adminResetPw', targetId, newPw }, () => submitAdminResetPw());
+  if (!res) return;
+  if (res.ok) {
+    closeAdminModal('adminResetPwModal');
+    uiToast('비밀번호를 변경했습니다.');
+    if (document.getElementById('adminCredsModal')?.classList.contains('open')) {
+      await openAdminCredsModal();
+    }
+  } else {
+    errEl.innerText = res.error || '변경 실패';
+  }
+}
+
+/* ---------- 🔑 ADMIN 전용 · 전체 계정 ID/PW 표 모달 ---------- */
+async function openAdminCredsModal() {
+  const body = document.getElementById('adminCredsBody');
+  if (body) body.innerHTML = '<div style="padding:30px; text-align:center; color:#64748b;">계정 목록을 불러오는 중...</div>';
+  const res = await callAdminApi({ action: 'adminListCredentials' }, () => openAdminCredsModal());
+  if (!res) return;
+  if (!res.ok) {
+    await uiAlert(res.error || '계정 정보를 불러오지 못했습니다.', '조회 오류');
+    return;
+  }
+  credsDataCache = { coaches: res.coaches || [], players: res.players || [] };
+  openAdminModal('adminCredsModal');
+  renderAdminCredsModalBody();
+}
+
+function setCredsStatusFilter(st) { credsStatusFilter = st; renderAdminCredsModalBody(); }
+function onCredsCohortFilterChange(v) { credsCohortFilter = v; renderAdminCredsModalBody(); }
+
+function renderAdminCredsModalBody() {
+  const body = document.getElementById('adminCredsBody');
+  if (!body) return;
+  const coaches = credsDataCache.coaches || [];
+  const allPlayers = credsDataCache.players || [];
+  const cohorts = getAllCohortYears(allPlayers);
+
+  const filteredPlayers = allPlayers.filter(p => {
+    if (credsStatusFilter === 'active' && p.archived) return false;
+    if (credsStatusFilter === 'archived' && !p.archived) return false;
+    if (credsCohortFilter !== 'all' && getCohortValue(p) !== credsCohortFilter && getArchiveYearValue(p) !== credsCohortFilter) return false;
+    return true;
+  });
+
+  const coachRows = coaches.map(c => `
+    <tr>
+      <td style="font-weight:700; white-space:nowrap;">${c.isAdmin ? '관리자' : '지도자'}</td>
+      <td style="font-weight:700; white-space:nowrap;">${esc(c.name)}</td>
+      <td style="color:var(--red); font-weight:800; white-space:nowrap;">${esc(c.id)}</td>
+      <td style="white-space:nowrap; ${c.hasPw ? 'font-weight:700;' : 'color:#94a3b8; font-size:11.5px;'}">${c.hasPw ? esc(c.pw) : '미동기화 (PW 설정)'}</td>
+      <td style="white-space:nowrap;">
+        <div style="display:inline-flex; gap:5px;">
+          <button class="btn-inline btn-inline-black" onclick="impersonateAccount('${esc(c.id)}')">바로 접속</button>
+          <button class="btn-inline" onclick="openAdminResetPwModal('${esc(c.id)}','${esc(c.name)}')">PW 변경</button>
+        </div>
+      </td>
+    </tr>`).join('');
+
+  const playerRows = filteredPlayers.length ? filteredPlayers.map(p => {
+    const statusTxt = p.archived ? `${esc(getArchiveYearValue(p))} · 졸업` : `${esc(getCohortValue(p))} · 현역`;
+    return `<tr>
+      <td style="font-weight:700; white-space:nowrap; color:${p.archived ? '#64748b' : '#0f172a'};">${statusTxt}</td>
+      <td style="font-weight:700; white-space:nowrap;">${esc(p.name)}</td>
+      <td style="color:#64748b; white-space:nowrap;">${esc(p.memo || '-')}</td>
+      <td style="color:var(--red); font-weight:800; white-space:nowrap;">${esc(p.id)}</td>
+      <td style="white-space:nowrap; ${p.hasPw ? 'font-weight:700;' : 'color:#94a3b8; font-size:11.5px;'}">${p.hasPw ? esc(p.pw) : '미동기화 (PW 설정)'}</td>
+      <td style="white-space:nowrap;">
+        <div style="display:inline-flex; gap:5px;">
+          <button class="btn-inline btn-inline-red" onclick="impersonateAccount('${esc(p.id)}')">바로 접속</button>
+          <button class="btn-inline" onclick="openAdminResetPwModal('${esc(p.id)}','${esc(p.name)}')">PW 변경</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="6" style="padding:20px; color:#94a3b8;">조건에 해당하는 선수가 없습니다.</td></tr>`;
+
+  body.innerHTML = `
+    <div class="admin-info-box">
+      각 계정 우측의 <strong>[바로 접속]</strong> 버튼을 누르면 즉시 해당 계정으로 테스트 로그인되며, 상단 복귀 배너의 <strong>[관리자 계정으로 복귀]</strong> 버튼으로 원래 계정에 바로 돌아올 수 있습니다.
+      비밀번호가 <strong>미동기화</strong>로 표시된 계정은 우측 <strong>[PW 변경]</strong> 버튼으로 즉시 새 비밀번호를 지정할 수 있습니다.
+    </div>
+
+    <div class="admin-section-title">1. 지도자 / 관리자 계정 (${coaches.length}명)</div>
+    <div class="table-responsive" style="margin-bottom:22px;">
+      <table class="data-grid" style="min-width:600px;">
+        <thead>
+          <tr><th>구분</th><th>성명</th><th>로그인 아이디</th><th>비밀번호</th><th>테스트 · 관리</th></tr>
+        </thead>
+        <tbody>${coachRows}</tbody>
+      </table>
+    </div>
+
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
+      <div class="admin-section-title" style="margin:0;">2. 선수 계정 (${filteredPlayers.length}명)</div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <div class="mgmt-filter-tabs">
+          <button class="${credsStatusFilter === 'all' ? 'active' : ''}" onclick="setCredsStatusFilter('all')">전체</button>
+          <button class="${credsStatusFilter === 'active' ? 'active' : ''}" onclick="setCredsStatusFilter('active')">현역</button>
+          <button class="${credsStatusFilter === 'archived' ? 'active' : ''}" onclick="setCredsStatusFilter('archived')">졸업·보관</button>
+        </div>
+        <select onchange="onCredsCohortFilterChange(this.value)" style="height:32px; padding:0 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px;">
+          <option value="all" ${credsCohortFilter === 'all' ? 'selected' : ''}>전체 기수</option>
+          ${cohorts.map(y => `<option value="${esc(y)}" ${credsCohortFilter === y ? 'selected' : ''}>${esc(y)}년</option>`).join('')}
+        </select>
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="data-grid" style="min-width:680px;">
+        <thead>
+          <tr><th>기수 / 상태</th><th>성명</th><th>메모</th><th>아이디 (ID)</th><th>비밀번호</th><th>테스트 · 관리</th></tr>
+        </thead>
+        <tbody>${playerRows}</tbody>
+      </table>
+    </div>`;
+}
+
+async function impersonateAccount(targetId) {
+  const res = await callAdminApi({ action: 'adminImpersonate', targetId }, () => impersonateAccount(targetId));
+  if (!res) return;
+  if (!res.ok || !res.user) {
+    await uiAlert(res.error || '접속에 실패했습니다.', '오류');
+    return;
+  }
+  if (!adminReturnState) {
+    adminReturnState = { user: JSON.parse(JSON.stringify(currentUser)), token: currentSessionToken };
+  }
+  closeAdminModal('adminCredsModal');
+  currentUser = res.user;
+  currentSessionToken = res.sessionToken || '';
+  localStorage.setItem('tj_user', JSON.stringify(currentUser));
+  uiToast(`[${currentUser.name}] 계정으로 바로 접속했습니다.`);
+  enterApp();
 }
 
 async function onPlayerChange(){
   await flushPendingSaves(); 
   const sel = document.getElementById('playerSelect');
   currentPlayerId = sel.value;
-  currentPlayerName = sel.value ? sel.options[sel.selectedIndex].text : '';
+  currentPlayerName = sel.value ? sel.options[sel.selectedIndex].text.replace(/\s*\(\d+.*졸업\)$/, '') : '';
   currentEntry = null;
-  const area = document.getElementById('playerDetailArea');
+  const seg = document.getElementById('coachPlayerModeSeg');
+
   if (!currentPlayerId) {
-    area.innerHTML = '';
+    if (seg) seg.style.display = 'none';
     const isMatchOpen = document.getElementById('matchWrapper') && document.getElementById('matchWrapper').style.display === 'block';
     if (isMatchOpen) {
       matchFilterPlayer = 'all';
+      ensureCoachDetailSidebarShell();
+      setCoachFullWidthMode(false);
       await showMatchEvaluation();
+      renderMatchSidebar();
     } else {
-      showEmpty();
+      await switchCoachTab('dashboard');
     }
     return;
   }
+  if (seg) seg.style.display = 'inline-flex';
+  ensureCoachDetailSidebarShell();
+  setCoachFullWidthMode(false);
+
   const isMatchOpen = document.getElementById('matchWrapper') && document.getElementById('matchWrapper').style.display === 'block';
   const isDiaryOpen = document.getElementById('diaryViewWrapper') && document.getElementById('diaryViewWrapper').style.display === 'block';
   const targetMode = (isMatchOpen || sidebarMode === 'match') ? 'match' : ((isDiaryOpen || sidebarMode === 'diary') ? 'diary' : 'cycle');
   matchFilterPlayer = currentPlayerId;
-  area.innerHTML = `<div class="mode-toggle" style="margin-top:14px;"><button id="modeCycle" onclick="switchMode('cycle')" class="${targetMode==='cycle'?'active':''}">📋 주기화 목록</button><button id="modeMatch" onclick="switchMode('match')" class="${targetMode==='match'?'active':''}">⚽ 경기 평가</button><button id="modeDiary" onclick="switchMode('diary')" class="${targetMode==='diary'?'active':''}">📷 포토 일지</button></div><div id="sidebarBody"></div>`;
   await switchMode(targetMode); 
 }
 
-/* ---------- 🚀 전체 대시보드 ---------- */
+/* ---------- 🚀 전체 대시보드 (지도자 기본 홈 · 모든 현역 선수 현황) ---------- */
+function onDashboardCohortChange(val) {
+  dashboardCohortFilter = val;
+  if (byTypeCache) renderDashboardFromData(byTypeCache);
+}
+
 function renderDashboardFromData(res) {
   if (!res || !res.users) return;
-  const players = res.users.filter(u => u.role==='player');
+  const allPlayers = res.users.filter(u => u.role === 'player');
+  const archivedCount = allPlayers.filter(u => u.archived === true).length;
+  const archiveYears = [...new Set(allPlayers.filter(p => p.archived).map(p => getArchiveYearValue(p)))].sort((a, b) => b.localeCompare(a));
+  const players = filterPlayersByCohortKey(allPlayers, dashboardCohortFilter)
+    .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+
   const allDiariesMap = {};
   players.forEach(p => {
     allDiariesMap[p.id] = (res.diaries || []).filter(d => d.playerId === p.id).map(d => {
@@ -5402,7 +6981,7 @@ function renderDashboardFromData(res) {
       const done = latest.weekStartDate >= thisMonday;
       let attAvg = 0, sucAvg = 0;
       if (latest.dailyAttempts) { attAvg = avg(latest.playerScores); sucAvg = avg(latest.coachScores); pSum += attAvg; cSum += sucAvg; count++; }
-      return `<td class="dash-cell" style="text-align:center; padding:8px; border:1px solid #e2e8f0; background:${done?'#f0fdf4':'white'};" onclick="openDashboardEntry('${p.id}', '${esc(p.name)}', '${t}', '${latest.entryId}')"><div style="font-size:10px; color:${done?'#16a34a':'#ef4444'}; font-weight:bold;">${done?'✔ 이번 바퀴 작성':'⚠ '+(latest.weekLabel||latest.weekStartDate)}</div><div style="font-size:10.5px;">시도 ${attAvg}회 / 성공 ${sucAvg}회</div></td>`;
+      return `<td class="dash-cell" style="text-align:center; padding:8px; border:1px solid #e2e8f0; background:${done?'#f0fdf4':'white'};" onclick="openDashboardEntry('${esc(p.id)}', '${esc(p.name)}', '${t}', '${latest.entryId}')"><div style="font-size:10px; color:${done?'#16a34a':'#ef4444'}; font-weight:bold;">${done?'✔ 이번 바퀴 작성':'⚠ '+(latest.weekLabel||latest.weekStartDate)}</div><div style="font-size:10.5px;">시도 ${attAvg}회 / 성공 ${sucAvg}회</div></td>`;
     }).join('');
 
     const pMatches = (res.matches || []).filter(m => m.playerId === p.id).map(m => {
@@ -5412,7 +6991,7 @@ function renderDashboardFromData(res) {
     const latestMatch = pMatches.length > 0 ? pMatches[0] : null;
     let matchCell = '';
     if (!latestMatch) {
-      matchCell = `<td class="dash-cell" style="text-align:center; color:#cbd5e1; padding:8px; border:1px solid #e2e8f0;" onclick="openDashboardMatch('${p.id}', '${esc(p.name)}', null)">미작성</td>`;
+      matchCell = `<td class="dash-cell" style="text-align:center; color:#cbd5e1; padding:8px; border:1px solid #e2e8f0;" onclick="openDashboardMatch('${esc(p.id)}', '${esc(p.name)}', null)">미작성</td>`;
     } else {
       const doneThisWeek = latestMatch.matchDate >= thisMonday;
       const opp = latestMatch.opponent ? `vs ${esc(latestMatch.opponent)}` : '경기';
@@ -5421,7 +7000,7 @@ function renderDashboardFromData(res) {
       const posInfo = `${pos1}/${pos2}`;
       const timeStr = (latestMatch.playingTime != null && latestMatch.playingTime !== '') ? `${latestMatch.playingTime}분` : '';
       const rateInfo = latestMatch.successRate || (latestMatch.attempts > 0 ? Math.round((latestMatch.successes / latestMatch.attempts) * 100) + '%' : '-');
-      matchCell = `<td class="dash-cell" style="text-align:center; padding:8px; border:1px solid #e2e8f0; background:${doneThisWeek?'#f0fdf4':'white'};" onclick="openDashboardMatch('${p.id}', '${esc(p.name)}', '${latestMatch.id || latestMatch.matchId}')"><div style="font-size:10px; color:${doneThisWeek?'#16a34a':'#0284c7'}; font-weight:bold;">${latestMatch.matchDate} ${opp} ${timeStr ? `<span style="background:#e0f2fe; color:#0284c7; padding:1px 5px; border-radius:4px; font-size:9.5px; margin-left:3px;">${timeStr}</span>` : ''}</div><div style="font-size:10.5px; color:#475569; margin-top:2px;">${posInfo} <span style="font-weight:bold; color:var(--red);">(${rateInfo})</span></div></td>`;
+      matchCell = `<td class="dash-cell" style="text-align:center; padding:8px; border:1px solid #e2e8f0; background:${doneThisWeek?'#f0fdf4':'white'};" onclick="openDashboardMatch('${esc(p.id)}', '${esc(p.name)}', '${latestMatch.id || latestMatch.matchId}')"><div style="font-size:10px; color:${doneThisWeek?'#16a34a':'#0284c7'}; font-weight:bold;">${latestMatch.matchDate} ${opp} ${timeStr ? `<span style="color:#0284c7; font-size:9.5px; margin-left:3px;">· ${timeStr}</span>` : ''}</div><div style="font-size:10.5px; color:#475569; margin-top:2px;">${posInfo} <span style="font-weight:bold; color:var(--red);">(${rateInfo})</span></div></td>`;
     }
 
     const pDiaries = allDiariesMap[p.id].sort((a,b) => new Date(b.date) - new Date(a.date));
@@ -5432,12 +7011,60 @@ function renderDashboardFromData(res) {
     } else {
       const recentDiariesThisWeek = pDiaries.filter(d => d.date >= thisMonday);
       const doneThisWeek = recentDiariesThisWeek.length > 0;
-      diaryCell = `<td class="dash-cell" style="text-align:center; padding:8px; border:1px solid #e2e8f0; background:${doneThisWeek?'#f0fdf4':'white'};" onclick="openDashboardDiary('${p.id}', '${esc(p.name)}', '${latestDiary.date}')"><div style="font-size:10px; color:${doneThisWeek?'#16a34a':'#ef4444'}; font-weight:bold;">${doneThisWeek ? `✔ 이번 주 ${recentDiariesThisWeek.length}건` : `⚠ 최근: ${latestDiary.date}`}</div></td>`;
+      diaryCell = `<td class="dash-cell" style="text-align:center; padding:8px; border:1px solid #e2e8f0; background:${doneThisWeek?'#f0fdf4':'white'};" onclick="openDashboardDiary('${esc(p.id)}', '${esc(p.name)}', '${latestDiary.date}')"><div style="font-size:10px; color:${doneThisWeek?'#16a34a':'#ef4444'}; font-weight:bold;">${doneThisWeek ? `✔ 이번 주 ${recentDiariesThisWeek.length}건` : `⚠ 최근: ${latestDiary.date}`}</div></td>`;
     }
-    return `<tr style="border-bottom:1px solid #eee;"><td style="font-weight:bold; padding:8px; white-space:nowrap; border:1px solid #e2e8f0; border-left:none;">${p.photo?`<img src="${p.photo}" style="width:22px;height:22px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px;">`:''}${p.name}</td>${cycleCells}${matchCell}${diaryCell}</tr>`;
+    const nameSuffix = p.archived ? `<div style="font-size:10px; color:#64748b; font-weight:600;">${esc(getArchiveYearValue(p))}년 졸업</div>` : '';
+    return `<tr style="border-bottom:1px solid #eee;"><td style="font-weight:bold; padding:8px; white-space:nowrap; border:1px solid #e2e8f0; border-left:none;">${p.photo?`<img src="${getDriveImgUrl(p.photo)}" style="width:22px;height:22px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px;">`:''}${esc(p.name)}${nameSuffix}</td>${cycleCells}${matchCell}${diaryCell}</tr>`;
   }).join('');
 
-  document.getElementById('dashboardCard').innerHTML = `<h2 style="margin:0 0 4px;">전체 대시보드</h2><div style="font-size:11px; color:#64748b; margin-bottom:16px;">이번 바퀴(${thisMonday}~) 기준 작성 현황 (클릭 시 일지로 바로 이동)</div><div style="display:flex; gap:14px; margin-bottom:20px; flex-wrap:wrap;"><div style="flex:1; min-width:140px; background:#fff5f5; border:1px solid #f1948a; border-radius:8px; padding:14px; text-align:center;"><div style="font-size:11px; color:#64748b;">팀 평균 (시도 횟수)</div><div style="font-size:24px; font-weight:900; color:var(--red);">${count?Math.round(pSum/count*10)/10:0}회</div></div><div style="flex:1; min-width:140px; background:#f0f9ff; border:1px solid #7dd3fc; border-radius:8px; padding:14px; text-align:center;"><div style="font-size:11px; color:#64748b;">팀 평균 (성공 횟수)</div><div style="font-size:24px; font-weight:900; color:#0284c7;">${count?Math.round(cSum/count*10)/10:0}회</div></div></div><div class="table-responsive"><table style="width:100%; border-collapse:collapse; font-size:11.5px; min-width:720px;"><thead><tr style="background:var(--black); color:white;"><th style="padding:10px 8px; text-align:left; border-right:1px solid #475569;">선수</th>${types.map(t=>`<th style="padding:10px 8px; border-right:1px solid #475569;">${JOURNAL_TYPES[t].title}</th>`).join('')}<th style="padding:10px 8px; border-right:1px solid #475569;">⚽ 경기 평가</th><th style="padding:10px 8px;">📷 포토 일지</th></tr></thead><tbody>${rows || `<tr><td colspan="${types.length+3}" style="text-align:center; color:#94a3b8; padding:20px;">등록된 선수가 없습니다.</td></tr>`}</tbody></table></div>`;
+  const filterOptions = `<option value="active" ${dashboardCohortFilter === 'active' ? 'selected' : ''}>현역 선수 (${allPlayers.length - archivedCount}명)</option>` +
+    archiveYears.map(yr => `<option value="year:${esc(yr)}" ${dashboardCohortFilter === 'year:' + yr ? 'selected' : ''}>${esc(yr)}년 졸업</option>`).join('') +
+    `<option value="all" ${dashboardCohortFilter === 'all' ? 'selected' : ''}>전체 선수 (${allPlayers.length}명)</option>`;
+
+  const archiveHintHtml = archivedCount > 0
+    ? `<button class="btn-inline" onclick="switchCoachTab('archive')"><i class="fa fa-box-archive"></i> 졸업(보관) 데이터 ${archivedCount}명 보기</button>`
+    : '';
+
+  document.getElementById('dashboardCard').innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
+      <div>
+        <h2 style="margin:0 0 4px;">전체 대시보드</h2>
+        <div style="font-size:11.5px; color:#64748b;">이번 바퀴(${thisMonday}~) 기준 모든 선수 현황 · 셀 클릭 시 일지로 바로 이동</div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <select onchange="onDashboardCohortChange(this.value)" style="height:36px; padding:0 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; font-weight:700;">
+          ${filterOptions}
+        </select>
+        ${archiveHintHtml}
+      </div>
+    </div>
+    <div style="display:flex; gap:14px; margin-bottom:20px; flex-wrap:wrap;">
+      <div style="flex:1; min-width:140px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px; text-align:center;">
+        <div style="font-size:11px; color:#64748b;">조회 인원</div>
+        <div style="font-size:24px; font-weight:900; color:#0f172a; font-variant-numeric:tabular-nums;">${players.length}명</div>
+      </div>
+      <div style="flex:1; min-width:140px; background:#fff5f5; border:1px solid #f1948a; border-radius:8px; padding:14px; text-align:center;">
+        <div style="font-size:11px; color:#64748b;">팀 평균 (시도 횟수)</div>
+        <div style="font-size:24px; font-weight:900; color:var(--red); font-variant-numeric:tabular-nums;">${count?Math.round(pSum/count*10)/10:0}회</div>
+      </div>
+      <div style="flex:1; min-width:140px; background:#f0f9ff; border:1px solid #7dd3fc; border-radius:8px; padding:14px; text-align:center;">
+        <div style="font-size:11px; color:#64748b;">팀 평균 (성공 횟수)</div>
+        <div style="font-size:24px; font-weight:900; color:#0284c7; font-variant-numeric:tabular-nums;">${count?Math.round(cSum/count*10)/10:0}회</div>
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table style="width:100%; border-collapse:collapse; font-size:11.5px; min-width:720px; font-variant-numeric:tabular-nums;">
+        <thead>
+          <tr style="background:var(--black); color:white;">
+            <th style="padding:10px 8px; text-align:left; border-right:1px solid #475569;">선수</th>
+            ${types.map(t=>`<th style="padding:10px 8px; border-right:1px solid #475569;">${JOURNAL_TYPES[t].title}</th>`).join('')}
+            <th style="padding:10px 8px; border-right:1px solid #475569;">경기 평가</th>
+            <th style="padding:10px 8px;">포토 일지</th>
+          </tr>
+        </thead>
+        <tbody>${rows || `<tr><td colspan="${types.length+3}" style="text-align:center; color:#94a3b8; padding:20px;">등록된 선수가 없습니다.</td></tr>`}</tbody>
+      </table>
+    </div>`;
 }
 
 function renderDashboardSkeleton() {
@@ -5453,7 +7080,7 @@ function renderDashboardSkeleton() {
 
   document.getElementById('dashboardCard').innerHTML = `
     <h2 style="margin:0 0 4px;">전체 대시보드</h2>
-    <div style="font-size:11px; color:#64748b; margin-bottom:16px;">이번 바퀴(${thisMonday}~) 기준 작성 현황 (클릭 시 일지로 바로 이동)</div>
+    <div style="font-size:11.5px; color:#64748b; margin-bottom:16px;">이번 바퀴(${thisMonday}~) 기준 모든 선수 현황 · 셀 클릭 시 일지로 바로 이동</div>
     <div style="display:flex; gap:14px; margin-bottom:20px; flex-wrap:wrap;">
       <div style="flex:1; min-width:140px; background:#fff5f5; border:1px solid #f1948a; border-radius:8px; padding:14px; text-align:center;">
         <div style="font-size:11px; color:#64748b;">팀 평균 (시도 횟수)</div>
@@ -5470,8 +7097,8 @@ function renderDashboardSkeleton() {
           <tr style="background:var(--black); color:white;">
             <th style="padding:10px 8px; text-align:left; border-right:1px solid #475569;">선수</th>
             ${types.map(t=>`<th style="padding:10px 8px; border-right:1px solid #475569;">${JOURNAL_TYPES[t].title}</th>`).join('')}
-            <th style="padding:10px 8px; border-right:1px solid #475569;">⚽ 경기 평가</th>
-            <th style="padding:10px 8px;">📷 포토 일지</th>
+            <th style="padding:10px 8px; border-right:1px solid #475569;">경기 평가</th>
+            <th style="padding:10px 8px;">포토 일지</th>
           </tr>
         </thead>
         <tbody>${dummyRows}</tbody>
@@ -5481,31 +7108,49 @@ function renderDashboardSkeleton() {
 
 async function showDashboard(){
   await flushPendingSaves(); 
-  hidePanels(); document.getElementById('dashboardWrapper').style.display = 'block';
+  hidePanels();
+  document.getElementById('dashboardWrapper').style.display = 'block';
+  setActiveCoachNavTab('dashboard');
+  setCoachFullWidthMode(true);
+  const playerBar = document.getElementById('coachPlayerBar');
+  if (playerBar && currentUser && currentUser.role === 'coach') playerBar.style.display = 'block';
 
   // 1. 캐시가 있으면 즉시 표를 그려서 깜빡임과 딜레이 제거
   if (byTypeCache && byTypeCache.users) {
     renderDashboardFromData(byTypeCache);
   } else {
-    // 2. 초기 렌더링 시에도 안내 문구 대신 즉시 대시보드 표 뼈대(Skeleton)를 보여줌
     renderDashboardSkeleton();
   }
 
-  // 3. 백그라운드에서 최신 데이터를 1회 갱신 (화면 차단 없음)
+  // 2. 백그라운드에서 최신 데이터를 1회 갱신 (화면 차단 없음)
   const res = await api({ action:'getAllData', requesterId: currentUser.id }, true);
   if (res && res.ok) {
     byTypeCache = res;
-    renderDashboardFromData(res);
+    coachUsersListCache = res.users || [];
+    populateCoachPlayerDropdown();
+    if (activeCoachTab === 'dashboard') renderDashboardFromData(res);
   }
 }
 
 function openDashboardEntry(playerId, playerName, type, entryId) {
   if(!entryId) return;
   currentPlayerId = playerId; currentPlayerName = playerName; currentType = type; sidebarMode = 'cycle';
+  const playerBar = document.getElementById('coachPlayerBar');
+  if (playerBar && currentUser && currentUser.role === 'coach') playerBar.style.display = 'block';
+  const seg = document.getElementById('coachPlayerModeSeg');
+  if (seg) seg.style.display = 'inline-flex';
+  const tCycle = document.getElementById('topModeCycle');
+  const tMatch = document.getElementById('topModeMatch');
+  const tDiary = document.getElementById('topModeDiary');
+  if (tCycle) tCycle.classList.add('active');
+  if (tMatch) tMatch.classList.remove('active');
+  if (tDiary) tDiary.classList.remove('active');
+  setCoachFullWidthMode(false);
+  ensureCoachDetailSidebarShell();
   const playerSel = document.getElementById('playerSelect'); if (playerSel) playerSel.value = playerId;
-  const detailArea = document.getElementById('playerDetailArea');
-  if (detailArea) {
-    detailArea.innerHTML = `<div class="mode-toggle" style="margin-top:14px;"><button id="modeCycle" class="active" onclick="switchMode('cycle')">📋 주기화 목록</button><button id="modeMatch" onclick="switchMode('match')">⚽ 경기 평가</button><button id="modeDiary" onclick="switchMode('diary')">📷 포토 일지</button></div><div id="sidebarBody"><h3>일지 유형</h3>${typeSelectHtml('typeSelect', 'onTypeChange()')}<hr style="margin: 18px 0 10px; border:0; border-top: 1px dashed #cbd5e1;"><h3 style="margin-top:0;">${playerName} 주기화 목록</h3><div id="archiveList">목록 갱신 중...</div></div>`;
+  const sbBody = document.getElementById('sidebarBody');
+  if (sbBody) {
+    sbBody.innerHTML = `<h3>일지 유형</h3>${typeSelectHtml('typeSelect', 'onTypeChange()')}<hr style="margin: 18px 0 10px; border:0; border-top: 1px dashed #cbd5e1;"><h3 style="margin-top:0;">${esc(playerName)} 주기화 목록</h3><div id="archiveList">목록 갱신 중...</div>`;
     document.getElementById('typeSelect').value = type;
   }
   loadArchive();
@@ -5514,7 +7159,7 @@ function openDashboardEntry(playerId, playerName, type, entryId) {
     currentEntry = JSON.parse(JSON.stringify(entry));
     applySafeguards();
     calculateAverages();
-    markEntryClean(currentEntry); // 대시보드에서 열람 시 dirty=false 초기화
+    markEntryClean(currentEntry);
     expandedAccordionDay = null;
     renderJournal();
   } else loadEntry(entryId);
@@ -5524,13 +7169,23 @@ async function openDashboardDiary(playerId, playerName, targetDate) {
   if(!targetDate) return uiToast('작성된 포토일지가 없습니다.', 'info');
   targetDate = formatDateLocal(targetDate);
   currentPlayerId = playerId; currentPlayerName = playerName; sidebarMode = 'diary';
+  const playerBar = document.getElementById('coachPlayerBar');
+  if (playerBar && currentUser && currentUser.role === 'coach') playerBar.style.display = 'block';
+  const seg = document.getElementById('coachPlayerModeSeg');
+  if (seg) seg.style.display = 'inline-flex';
+  const tCycle = document.getElementById('topModeCycle');
+  const tMatch = document.getElementById('topModeMatch');
+  const tDiary = document.getElementById('topModeDiary');
+  if (tCycle) tCycle.classList.remove('active');
+  if (tMatch) tMatch.classList.remove('active');
+  if (tDiary) tDiary.classList.add('active');
+  setCoachFullWidthMode(false);
+  ensureCoachDetailSidebarShell();
   const playerSel = document.getElementById('playerSelect'); if (playerSel) playerSel.value = playerId;
-  const detailArea = document.getElementById('playerDetailArea');
-  if (detailArea) detailArea.innerHTML = `<div class="mode-toggle" style="margin-top:14px;"><button id="modeCycle" onclick="switchMode('cycle')">📋 주기화 목록</button><button id="modeMatch" onclick="switchMode('match')">⚽ 경기 평가</button><button id="modeDiary" class="active" onclick="switchMode('diary')">📷 포토 일지</button></div><div id="sidebarBody"></div>`;
   initDiaryView();
   api({ action:'listDiary', playerId: currentPlayerId }, true).then(res => {
     if(res.ok) {
-      document.getElementById('sidebarBody').innerHTML = `<h3 style="margin-top:0;">${currentPlayerName} 최근 일지</h3><div id="diaryList">불러오는 중...</div><div class="sidebar-cal"><div class="cal-header"><button onclick="changeCalMonth(-1)"><i class="fa fa-chevron-left"></i></button><span id="calTitle"></span><button onclick="changeCalMonth(1)"><i class="fa fa-chevron-right"></i></button></div><div class="cal-grid" id="calGrid"></div></div>`;
+      document.getElementById('sidebarBody').innerHTML = `<h3 style="margin-top:0;">${esc(currentPlayerName)} 최근 일지</h3><div id="diaryList">불러오는 중...</div><div class="sidebar-cal"><div class="cal-header"><button onclick="changeCalMonth(-1)"><i class="fa fa-chevron-left"></i></button><span id="calTitle"></span><button onclick="changeCalMonth(1)"><i class="fa fa-chevron-right"></i></button></div><div class="cal-grid" id="calGrid"></div></div>`;
       diaryListCache = res.diary.map(d => { if(d.date) d.date = formatDateLocal(d.date); return d; }).sort((a,b) => new Date(b.date) - new Date(a.date));
       const d = new Date(parseLocalDate(targetDate)); calDate = new Date(d.getFullYear(), d.getMonth(), 1); renderCalendar(); viewDiaryByDate(targetDate); 
       const recent7 = diaryListCache.slice(0, 7); const el = document.getElementById('diaryList');
@@ -5544,12 +7199,21 @@ async function openDashboardMatch(playerId, playerName, matchId) {
   currentPlayerId = playerId;
   currentPlayerName = playerName;
   sidebarMode = 'match';
+  setActiveCoachNavTab('match');
+  const playerBar = document.getElementById('coachPlayerBar');
+  if (playerBar && currentUser && currentUser.role === 'coach') playerBar.style.display = 'block';
+  const seg = document.getElementById('coachPlayerModeSeg');
+  if (seg) seg.style.display = 'inline-flex';
+  const tCycle = document.getElementById('topModeCycle');
+  const tMatch = document.getElementById('topModeMatch');
+  const tDiary = document.getElementById('topModeDiary');
+  if (tCycle) tCycle.classList.remove('active');
+  if (tMatch) tMatch.classList.add('active');
+  if (tDiary) tDiary.classList.remove('active');
+  setCoachFullWidthMode(false);
+  ensureCoachDetailSidebarShell();
   const playerSel = document.getElementById('playerSelect');
   if (playerSel) playerSel.value = playerId;
-  const detailArea = document.getElementById('playerDetailArea');
-  if (detailArea) {
-    detailArea.innerHTML = `<div class="mode-toggle" style="margin-top:14px;"><button id="modeCycle" onclick="switchMode('cycle')">📋 주기화 목록</button><button id="modeMatch" class="active" onclick="switchMode('match')">⚽ 경기 평가</button><button id="modeDiary" onclick="switchMode('diary')">📷 포토 일지</button></div><div id="sidebarBody"></div>`;
-  }
   if (byTypeCache && Array.isArray(byTypeCache.matches)) {
     matchEvaluationsCache = byTypeCache.matches;
   }
@@ -5596,13 +7260,16 @@ async function showAnalytics(){
 }
 
 function renderAnalyticsControls() {
-  const players = byTypeCache.users.filter(u => u.role==='player');
+  const allPlayers = byTypeCache.users.filter(u => u.role==='player');
+  const players = filterPlayersByCohortKey(allPlayers, analyticsCohortFilter);
+  const archiveYears = [...new Set(allPlayers.filter(p => p.archived).map(p => getArchiveYearValue(p)))].sort((a, b) => b.localeCompare(a));
   const types = Object.keys(JOURNAL_TYPES);
   const controlsArea = document.getElementById('analyticsControlsArea');
+  const cohortSelHtml = `<select onchange="analyticsCohortFilter=this.value; renderAnalyticsControls(); renderAnalyticsCharts();" style="min-width:125px; font-weight:700;"><option value="active" ${analyticsCohortFilter==='active'?'selected':''}>현역 선수</option>${archiveYears.map(yr=>`<option value="year:${esc(yr)}" ${analyticsCohortFilter==='year:'+yr?'selected':''}>${esc(yr)}년 졸업</option>`).join('')}<option value="all" ${analyticsCohortFilter==='all'?'selected':''}>전체 선수</option></select>`;
   if (analyticsMode === 'player') {
-    controlsArea.innerHTML = `<select id="analyticsPlayer" onchange="renderAnalyticsCharts()" style="flex:1; min-width:140px; font-weight:bold; border-color:var(--red);"><option value="">-- 기준 선수 선택 --</option>${players.map(p=>`<option value="${p.id}">${p.name}</option>`).join('')}</select><select id="analyticsComparePlayer" onchange="renderAnalyticsCharts()" style="flex:1; min-width:140px;"><option value="">-- 비교 대상 선수 (선택) --</option>${players.map(p=>`<option value="${p.id}">${p.name}</option>`).join('')}</select><select id="analyticsType" onchange="renderAnalyticsCharts()" style="flex:1; min-width:130px;">${types.map(t=>`<option value="${t}">${JOURNAL_TYPES[t].title}</option>`).join('')}</select><select id="analyticsPeriod" onchange="renderAnalyticsCharts()" style="flex:1; min-width:130px;"><option value="all">전체 기간</option><option value="q1">1분기 (1~3월)</option><option value="q2">2분기 (4~6월)</option><option value="q3">3분기 (7~9월)</option><option value="q4">4분기 (10~12월)</option></select>`;
+    controlsArea.innerHTML = `${cohortSelHtml}<select id="analyticsPlayer" onchange="renderAnalyticsCharts()" style="flex:1; min-width:140px; font-weight:bold; border-color:var(--red);"><option value="">-- 기준 선수 선택 --</option>${players.map(p=>`<option value="${esc(p.id)}">${esc(p.archived ? `${p.name} (${getArchiveYearValue(p)} 졸업)` : p.name)}</option>`).join('')}</select><select id="analyticsComparePlayer" onchange="renderAnalyticsCharts()" style="flex:1; min-width:140px;"><option value="">-- 비교 대상 선수 (선택) --</option>${players.map(p=>`<option value="${esc(p.id)}">${esc(p.archived ? `${p.name} (${getArchiveYearValue(p)} 졸업)` : p.name)}</option>`).join('')}</select><select id="analyticsType" onchange="renderAnalyticsCharts()" style="flex:1; min-width:130px;">${types.map(t=>`<option value="${t}">${JOURNAL_TYPES[t].title}</option>`).join('')}</select><select id="analyticsPeriod" onchange="renderAnalyticsCharts()" style="flex:1; min-width:130px;"><option value="all">전체 기간</option><option value="q1">1분기 (1~3월)</option><option value="q2">2분기 (4~6월)</option><option value="q3">3분기 (7~9월)</option><option value="q4">4분기 (10~12월)</option></select>`;
   } else {
-    controlsArea.innerHTML = `<select id="analyticsWeekType" onchange="refreshAnalyticsWeekSelector(); renderAnalyticsCharts()" style="flex:1; min-width:150px; font-weight:bold; border-color:var(--red);">${types.map(t=>`<option value="${t}">${JOURNAL_TYPES[t].title}</option>`).join('')}</select><select id="analyticsWeekSelect" onchange="renderAnalyticsCharts()" style="flex:2; min-width:200px;"><option value="">-- 분석할 바퀴 선택 --</option></select>`;
+    controlsArea.innerHTML = `${cohortSelHtml}<select id="analyticsWeekType" onchange="refreshAnalyticsWeekSelector(); renderAnalyticsCharts()" style="flex:1; min-width:150px; font-weight:bold; border-color:var(--red);">${types.map(t=>`<option value="${t}">${JOURNAL_TYPES[t].title}</option>`).join('')}</select><select id="analyticsWeekSelect" onchange="renderAnalyticsCharts()" style="flex:2; min-width:200px;"><option value="">-- 분석할 바퀴 선택 --</option></select>`;
     refreshAnalyticsWeekSelector();
   }
 }
@@ -5834,12 +7501,16 @@ async function showByType(){
   function renderByTypeShell() {
     const types = Object.keys(JOURNAL_TYPES);
     const isCoach = currentUser && currentUser.role === 'coach';
+    const allPlayers = (byTypeCache && byTypeCache.users) ? byTypeCache.users.filter(u => u.role === 'player') : [];
+    const archiveYears = [...new Set(allPlayers.filter(p => p.archived).map(p => getArchiveYearValue(p)))].sort((a, b) => b.localeCompare(a));
+    const cohortSelHtml = `<select onchange="byTypeCohortFilter=this.value; const w=document.getElementById('byTypeWeek')?.value; const d=document.getElementById('byTypeDate')?.value; if(w||d) renderByTypeResults(document.getElementById('byTypeType').value, w||d);" style="min-width:125px; border:1px solid #cbd5e1; padding:8px; border-radius:5px; font-weight:700; pointer-events:auto;"><option value="active" ${byTypeCohortFilter==='active'?'selected':''}>현역 선수</option>${archiveYears.map(yr=>`<option value="year:${esc(yr)}" ${byTypeCohortFilter==='year:'+yr?'selected':''}>${esc(yr)}년 졸업</option>`).join('')}<option value="all" ${byTypeCohortFilter==='all'?'selected':''}>전체 선수</option></select>`;
     document.getElementById('byTypeCard').innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
         <h2 style="margin:0;">주기화별로 보기</h2>
         ${isCoach ? `<button class="btn btn-outline" style="width:auto; padding:7px 14px; font-size:12px; background:#fff7ed; color:#c2410c; border-color:#fdba74; font-weight:800;" onclick="openCycleMergeManager()"><i class="fa fa-object-group"></i> 🧩 파편화된 주기화 하나로 묶기 / 이동</button>` : ''}
       </div>
       <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:16px; position:relative; z-index:100;">
+        ${cohortSelHtml}
         <select id="byTypeType" onchange="onByTypeTypeChange()" style="flex:1; min-width:120px; border:1px solid #cbd5e1; padding:8px; border-radius:5px; pointer-events:auto;">${types.map(t=>`<option value="${t}">${JOURNAL_TYPES[t].title}</option>`).join('')}</select>
         <select id="byTypeWeek" onchange="onByTypeWeekChange()" style="flex:1; min-width:160px; border:1px solid #cbd5e1; padding:8px; border-radius:5px; pointer-events:auto;"><option value="">-- 저장된 바퀴에서 선택 --</option></select>
         <span style="font-size:11px; color:#94a3b8; padding:0 4px;">또는</span>
@@ -5894,7 +7565,8 @@ function onByTypeDateChange(){
   if (d) renderByTypeResults(document.getElementById('byTypeType').value, d);
 }
 function renderByTypeResults(type, week){
-  const players = byTypeCache.users.filter(u=>u.role==='player');
+  const allPlayers = byTypeCache.users.filter(u=>u.role==='player');
+  const players = filterPlayersByCohortKey(allPlayers, byTypeCohortFilter);
   const isCoach = currentUser && currentUser.role === 'coach';
   const submitted = [], missing = [];
   players.forEach(p => {
@@ -6912,6 +8584,16 @@ async function deleteBugReportAction(reportId) {
    ========================================================================== */
 const UPDATES = [
   {
+    id: 'v2.1.0',
+    date: '2026-12-21',
+    changes: [
+      '상단 가로 메뉴 바 도입 및 지도자 기본 홈 화면을 전체 대시보드(현역 선수 현황)로 개편',
+      '졸업(보관) 데이터 전용 탭 추가 (연도별 조회 · 졸업 선수 로그인 차단 · 데이터 영구 보관)',
+      'ADMIN 전용 통합 계정 관리 탭(체크박스 일괄 졸업/복원 · 2027 신입 등록) 및 전체 계정 ID/PW 표(바로 접속 · PW 변경) 구현',
+      '업데이트 안내 배너를 상단 메뉴 바로 아래로 이동'
+    ]
+  },
+  {
     id: 'v2.0.1',
     date: '2026-11-28',
     changes: [
@@ -7116,7 +8798,7 @@ async function checkServerForUpdates(force = false) {
           uiToast(`새 업데이트(${serverLatest.id})가 감지되어 최신 버전으로 자동 새로고침합니다.`, 'info');
           setTimeout(() => applyAppUpdateReload(), 2200);
         } else {
-          uiToast(`새 업데이트(${serverLatest.id})가 있습니다. 작업 저장 후 하단 [최신 버전 반영]을 눌러주세요.`, 'info');
+          uiToast(`새 업데이트(${serverLatest.id})가 있습니다. 작업 저장 후 상단 [최신 버전 반영]을 눌러주세요.`, 'info');
         }
       }
       return;

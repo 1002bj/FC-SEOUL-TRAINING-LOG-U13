@@ -1,6 +1,7 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { initializeApp } from 'firebase/app';
 import {
@@ -375,9 +376,13 @@ const PORT = 3000;
 app.use(express.json({ limit: '60mb' }));
 app.use(express.urlencoded({ extended: true, limit: '60mb' }));
 
-// CORS and Cache-Control headers for all API routes
+// CORS and Cache-Control headers for all API routes (reflect trusted origins)
 app.use('/api', (req, res, next) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  const origin = req.headers.origin;
+  if (origin && /^https?:\/\/(localhost(:\d+)?|127\.0\.0\.1(:\d+)?|[^/]+\.run\.app)$/i.test(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -608,14 +613,83 @@ app.get('/api/drive-img/:id', async (req, res) => {
   return res.redirect(302, `https://drive.google.com/thumbnail?id=${encodeURIComponent(rawId)}&sz=w1000`);
 });
 
+// ============================================================================
+// 🔐 Server-side In-Memory Session Token Store (Authorization: Bearer)
+// ============================================================================
+const activeSessions = new Map();
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+function cleanupExpiredSessions() {
+  const now = Date.now();
+  for (const [token, info] of activeSessions.entries()) {
+    if (!info || now - info.createdAt > SESSION_TTL_MS) {
+      activeSessions.delete(token);
+    }
+  }
+}
+
+function issueSessionToken(user) {
+  cleanupExpiredSessions();
+  const token = crypto.randomBytes(32).toString('hex');
+  activeSessions.set(token, {
+    userId: String(user.id),
+    role: user.role || 'player',
+    isAdmin: user.isAdmin === true,
+    createdAt: Date.now()
+  });
+  return token;
+}
+
+function extractBearerToken(req) {
+  const authHeader = String(req.headers?.authorization || '');
+  if (authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  return '';
+}
+
+function getAuthenticatedSession(req) {
+  const token = extractBearerToken(req);
+  if (!token) return null;
+  const info = activeSessions.get(token);
+  if (!info) return null;
+  if (Date.now() - info.createdAt > SESSION_TTL_MS) {
+    activeSessions.delete(token);
+    return null;
+  }
+  const user = serverCache.users[info.userId];
+  if (!user) return null;
+  return { token, user, info };
+}
+
+function requireAdminSession(req, res) {
+  const session = getAuthenticatedSession(req);
+  if (!session || session.user.isAdmin !== true) {
+    res.status(401).json({
+      ok: false,
+      code: 'AUTH_REQUIRED',
+      error: '관리자 인증이 필요합니다. 관리자 비밀번호를 다시 확인해주세요.'
+    });
+    return null;
+  }
+  return session;
+}
+
 function sanitizeUserForClient(u) {
+  const isArchived = u.archived === true;
+  const cohort = String(u.cohort || '2026').trim() || '2026';
   return {
     id: u.id,
     name: u.name,
     role: u.role || 'player',
     photo: u.photo || '',
     granted: u.granted || false,
-    isAdmin: u.isAdmin || false
+    isAdmin: u.isAdmin || false,
+    cohort,
+    archived: isArchived,
+    archivedYear: isArchived ? String(u.archivedYear || cohort) : String(u.archivedYear || ''),
+    archivedAt: u.archivedAt || '',
+    memo: String(u.memo || '')
   };
 }
 
@@ -669,6 +743,11 @@ async function handleApiRequest(req, res) {
           photo: safePhoto,
           granted,
           isAdmin,
+          cohort: String(payload.cohort || '2027').trim() || '2027',
+          archived: false,
+          archivedYear: '',
+          archivedAt: '',
+          memo: String(payload.memo || '').trim(),
           isSynced: true,
           createdAt: new Date().toISOString()
         };
@@ -756,12 +835,24 @@ async function handleApiRequest(req, res) {
         if (!isValid) {
           return res.json({ ok: false, error: '비밀번호가 일치하지 않습니다.' });
         }
+        if (user.role === 'player' && user.archived === true) {
+          return res.json({ ok: false, error: '졸업(보관) 처리된 계정입니다. 지도자에게 문의하세요.' });
+        }
 
+        const sessionToken = issueSessionToken(user);
         return res.json({
           ok: true,
           user: sanitizeUserForClient(user),
+          sessionToken,
           _engine: 'pdp-server-db'
         });
+      }
+
+      // 2-1. 로그아웃 (서버 세션 토큰 폐기)
+      case 'logout': {
+        const token = extractBearerToken(req);
+        if (token) activeSessions.delete(token);
+        return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
       // 3. 아이디 찾기 (전용 서버 DB 우선 -> 미발견 시 GAS 대조)
@@ -845,26 +936,36 @@ async function handleApiRequest(req, res) {
         return res.json({ ok: true, users, _engine: 'pdp-server-db', _unlimited: true });
       }
 
-      // 6. 가입 승인 및 역할 지정
+      // 6. 가입 승인 및 역할 지정 (관리자 전용)
       case 'setRoleAndApprove': {
-        const { targetId, role } = payload;
-        if (serverCache.users[targetId]) {
-          serverCache.users[targetId].role = role;
-          serverCache.users[targetId].granted = true;
-          persistServerCacheToDisk();
+        if (!requireAdminSession(req, res)) return;
+        const { targetId, role, cohort } = payload;
+        if (!targetId || !serverCache.users[targetId]) {
+          return res.json({ ok: false, error: '대상 계정을 찾을 수 없습니다.' });
         }
-        mirrorWriteToFirestore(updateDoc(doc(db, 'users', targetId), { role, granted: true }));
+        const safeRole = role === 'coach' ? 'coach' : 'player';
+        const updates = { role: safeRole, granted: true };
+        if (cohort) {
+          updates.cohort = String(cohort).trim();
+          serverCache.users[targetId].cohort = updates.cohort;
+        }
+        serverCache.users[targetId].role = safeRole;
+        serverCache.users[targetId].granted = true;
+        persistServerCacheToDisk();
+        mirrorWriteToFirestore(updateDoc(doc(db, 'users', targetId), updates));
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
-      // 7. 권한 부여/회수
+      // 7. 권한 부여/회수 (관리자 전용)
       case 'setPermission': {
+        if (!requireAdminSession(req, res)) return;
         const { targetId, granted } = payload;
-        if (serverCache.users[targetId]) {
-          serverCache.users[targetId].granted = granted;
-          persistServerCacheToDisk();
+        if (!targetId || !serverCache.users[targetId]) {
+          return res.json({ ok: false, error: '대상 계정을 찾을 수 없습니다.' });
         }
-        mirrorWriteToFirestore(updateDoc(doc(db, 'users', targetId), { granted }));
+        serverCache.users[targetId].granted = Boolean(granted);
+        persistServerCacheToDisk();
+        mirrorWriteToFirestore(updateDoc(doc(db, 'users', targetId), { granted: Boolean(granted) }));
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
@@ -881,9 +982,13 @@ async function handleApiRequest(req, res) {
         return res.json({ ok: true, photo: safePhoto, _engine: 'pdp-server-db' });
       }
 
-      // 8. 계정 삭제
+      // 8. 계정 삭제 (관리자 전용)
       case 'deleteUser': {
+        if (!requireAdminSession(req, res)) return;
         const { targetId, deleteEntries } = payload;
+        if (!targetId || targetId === 'admin') {
+          return res.json({ ok: false, error: '삭제할 수 없는 계정입니다.' });
+        }
         delete serverCache.users[targetId];
         if (deleteEntries) {
           Object.keys(serverCache.entries).forEach(k => {
@@ -917,6 +1022,183 @@ async function handleApiRequest(req, res) {
           })();
         }
         return res.json({ ok: true, _engine: 'pdp-server-db' });
+      }
+
+      // 8-1. ADMIN 전용 전체 계정 ID/PW 조회
+      case 'adminListCredentials': {
+        if (!requireAdminSession(req, res)) return;
+        await ensureServerCacheSeeded();
+
+        const entryCounts = {};
+        const matchCounts = {};
+        const diaryCounts = {};
+        Object.values(serverCache.entries).forEach(e => {
+          if (e && e.playerId) entryCounts[e.playerId] = (entryCounts[e.playerId] || 0) + 1;
+        });
+        Object.values(serverCache.matchEvaluations).forEach(m => {
+          if (m && m.playerId) matchCounts[m.playerId] = (matchCounts[m.playerId] || 0) + 1;
+        });
+        Object.values(serverCache.diaries).forEach(d => {
+          if (d && d.playerId) diaryCounts[d.playerId] = (diaryCounts[d.playerId] || 0) + 1;
+        });
+
+        const all = Object.values(serverCache.users).map(u => ({
+          ...sanitizeUserForClient(u),
+          pw: u.pw || '',
+          hasPw: Boolean(u.pw && u.isSynced),
+          entryCount: entryCounts[u.id] || 0,
+          matchCount: matchCounts[u.id] || 0,
+          diaryCount: diaryCounts[u.id] || 0
+        }));
+
+        const coaches = all
+          .filter(u => u.role === 'coach' || u.isAdmin)
+          .sort((a, b) => (b.isAdmin ? 1 : 0) - (a.isAdmin ? 1 : 0) || a.name.localeCompare(b.name, 'ko'));
+        const players = all
+          .filter(u => u.role === 'player' && !u.isAdmin)
+          .sort((a, b) => {
+            const archDiff = (a.archived ? 1 : 0) - (b.archived ? 1 : 0);
+            if (archDiff !== 0) return archDiff;
+            const cohDiff = String(b.cohort || '2026').localeCompare(String(a.cohort || '2026'));
+            if (cohDiff !== 0) return cohDiff;
+            return a.name.localeCompare(b.name, 'ko');
+          });
+
+        return res.json({ ok: true, coaches, players, _engine: 'pdp-server-db' });
+      }
+
+      // 8-2. ADMIN 전용 바로 접속 (테스트 계정 세션 발급)
+      case 'adminImpersonate': {
+        if (!requireAdminSession(req, res)) return;
+        const { targetId } = payload;
+        if (!targetId || !serverCache.users[targetId]) {
+          return res.json({ ok: false, error: '대상 계정을 찾을 수 없습니다.' });
+        }
+        const targetUser = serverCache.users[targetId];
+        const targetToken = issueSessionToken(targetUser);
+        return res.json({
+          ok: true,
+          user: sanitizeUserForClient(targetUser),
+          sessionToken: targetToken,
+          _engine: 'pdp-server-db'
+        });
+      }
+
+      // 8-3. ADMIN 전용 비밀번호 재설정
+      case 'adminResetPw': {
+        if (!requireAdminSession(req, res)) return;
+        const { targetId, newPw } = payload;
+        const cleanPw = String(newPw || '').trim();
+        if (!targetId || !serverCache.users[targetId]) {
+          return res.json({ ok: false, error: '대상 계정을 찾을 수 없습니다.' });
+        }
+        if (cleanPw.length < 4) {
+          return res.json({ ok: false, error: '비밀번호는 4자 이상 입력해주세요.' });
+        }
+        const targetUser = serverCache.users[targetId];
+        targetUser.pw = cleanPw;
+        targetUser.isSynced = true;
+        persistServerCacheToDisk();
+        mirrorWriteToFirestore(updateDoc(doc(db, 'users', targetId), { pw: cleanPw, isSynced: true }));
+
+        try {
+          fetch(GAS_WEBAPP_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'resetPw', id: targetId, name: targetUser.name, newPw: cleanPw })
+          }).catch(() => {});
+        } catch (e) {}
+
+        return res.json({ ok: true, _engine: 'pdp-server-db' });
+      }
+
+      // 8-4. ADMIN 전용 체크박스 일괄 졸업(보관) / 복원 / 기수 변경
+      case 'adminBatchArchive': {
+        if (!requireAdminSession(req, res)) return;
+        const targetIds = Array.isArray(payload.targetIds) ? payload.targetIds.map(id => String(id).trim()).filter(Boolean) : [];
+        if (!targetIds.length) {
+          return res.json({ ok: false, error: '대상 선수를 선택해주세요.' });
+        }
+        const hasArchivedFlag = typeof payload.archived === 'boolean';
+        const archived = payload.archived === true;
+        const cohort = payload.cohort ? String(payload.cohort).trim() : '';
+        const archivedYear = payload.archivedYear ? String(payload.archivedYear).trim() : '';
+        const updatedIds = [];
+        const nowIso = new Date().toISOString();
+
+        targetIds.forEach(id => {
+          const u = serverCache.users[id];
+          if (!u || u.isAdmin || u.role !== 'player') return;
+          const updates = {};
+          if (cohort) {
+            u.cohort = cohort;
+            updates.cohort = cohort;
+          }
+          if (hasArchivedFlag) {
+            u.archived = archived;
+            updates.archived = archived;
+            if (archived) {
+              const yr = archivedYear || cohort || String(u.cohort || '2026');
+              u.archivedYear = yr;
+              u.archivedAt = nowIso;
+              updates.archivedYear = yr;
+              updates.archivedAt = nowIso;
+            } else {
+              u.archivedYear = '';
+              u.archivedAt = '';
+              updates.archivedYear = '';
+              updates.archivedAt = '';
+            }
+          }
+          updatedIds.push(id);
+          mirrorWriteToFirestore(setDoc(doc(db, 'users', id), updates, { merge: true }));
+        });
+
+        persistServerCacheToDisk();
+        return res.json({ ok: true, updatedCount: updatedIds.length, updatedIds, _engine: 'pdp-server-db' });
+      }
+
+      // 8-5. ADMIN 전용 신규 선수/지도자 계정 직접 등록 (2027 신입 선수 등)
+      case 'adminCreateUser': {
+        if (!requireAdminSession(req, res)) return;
+        const id = String(payload.id || '').trim();
+        const pw = String(payload.pw || '').trim();
+        const name = String(payload.name || '').trim();
+        const role = payload.role === 'coach' ? 'coach' : 'player';
+        const cohort = String(payload.cohort || '2027').trim() || '2027';
+        const memo = String(payload.memo || '').trim();
+
+        if (!id || !pw || !name) {
+          return res.json({ ok: false, error: '아이디, 비밀번호, 이름을 모두 입력해주세요.' });
+        }
+        if (pw.length < 4) {
+          return res.json({ ok: false, error: '비밀번호는 4자 이상 입력해주세요.' });
+        }
+        if (serverCache.users[id]) {
+          return res.json({ ok: false, error: '이미 사용 중인 아이디입니다.' });
+        }
+
+        const newUser = {
+          id,
+          pw,
+          name,
+          role,
+          photo: '',
+          granted: true,
+          isAdmin: false,
+          cohort,
+          archived: false,
+          archivedYear: '',
+          archivedAt: '',
+          memo,
+          isSynced: true,
+          createdAt: new Date().toISOString()
+        };
+        serverCache.users[id] = newUser;
+        persistServerCacheToDisk();
+        mirrorWriteToFirestore(setDoc(doc(db, 'users', id), newUser));
+
+        return res.json({ ok: true, user: sanitizeUserForClient(newUser), _engine: 'pdp-server-db' });
       }
 
       // 9. 주기화 일지 목록 (전용 서버 DB 즉시 응답)
