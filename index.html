@@ -1188,7 +1188,7 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
           <select id="newAccRole"><option value="player">선수</option><option value="coach">지도자</option></select>
         </div>
         <div class="admin-form-field">
-          <label>기수 / 소속 연도</label>
+          <label>소속 연도 (입단 연도)</label>
           <input type="text" id="newAccCohort" value="2027" placeholder="예: 2027">
         </div>
         <div class="admin-form-field">
@@ -1203,29 +1203,13 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
           <label>초기 비밀번호 (4자 이상)</label>
           <input type="text" id="newAccPw" value="1234" placeholder="예: 1234">
         </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-          <div class="admin-form-field">
-            <label>포지션 (선택)</label>
-            <input type="text" id="newAccPosition" placeholder="예: GK, CB, MF, WF">
-          </div>
-          <div class="admin-form-field">
-            <label>출신 학교/팀 (선택)</label>
-            <input type="text" id="newAccOriginSchool" placeholder="예: FC서울U12">
-          </div>
-        </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-          <div class="admin-form-field">
-            <label>아버님 연락처 (선택)</label>
-            <input type="text" id="newAccFatherPhone" placeholder="010-0000-0000">
-          </div>
-          <div class="admin-form-field">
-            <label>어머님 연락처 (선택)</label>
-            <input type="text" id="newAccMotherPhone" placeholder="010-0000-0000">
-          </div>
+        <div class="admin-form-field">
+          <label>포지션 (선택)</label>
+          <input type="text" id="newAccPosition" placeholder="예: GK, CB, MF, WF">
         </div>
         <div class="admin-form-field">
-          <label>메모 (선택 · 비워두면 포지션/출신 자동 표시)</label>
-          <input type="text" id="newAccMemo" placeholder="예: GK · 충암AA">
+          <label>메모 (선택 · 비워두면 포지션 자동 표시)</label>
+          <input type="text" id="newAccMemo" placeholder="예: GK">
         </div>
         <div id="newAccErr" style="color:var(--red); font-size:12px; font-weight:700; min-height:16px;"></div>
       </div>
@@ -1259,7 +1243,7 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
     </div>
   </div>
 
-  <!-- ADMIN 전용 · 일괄 졸업(보관) / 기수 변경 모달 -->
+  <!-- ADMIN 전용 · 일괄 졸업(보관) / 소속 연도 변경 모달 -->
   <div id="adminBatchArchiveModal" class="admin-modal-backdrop" onclick="if(event.target===this) closeAdminModal('adminBatchArchiveModal')">
     <div class="admin-modal-box narrow">
       <div class="admin-modal-head">
@@ -1269,7 +1253,7 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
       <div class="admin-modal-body">
         <div id="batchArchiveSummary" class="admin-info-box" style="margin-bottom:14px;"></div>
         <div class="admin-form-field">
-          <label id="batchArchiveYearLabel">졸업(보관) 연도 / 기수 태그</label>
+          <label id="batchArchiveYearLabel">졸업(보관) 연도 / 소속 연도</label>
           <input type="text" id="batchArchiveYearInput" value="2026" placeholder="예: 2026">
         </div>
         <input type="hidden" id="batchArchiveMode" value="archive">
@@ -1361,7 +1345,7 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
             </select>
           </div>
           <div class="admin-form-field">
-            <label>기수 / 소속 연도</label>
+            <label>소속 연도 (입단 연도)</label>
             <input type="text" id="editAccCohort" placeholder="예: 2027">
           </div>
         </div>
@@ -1385,23 +1369,9 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
             <input type="text" id="editAccPosition" placeholder="예: GK, CB, MF, WF">
           </div>
           <div class="admin-form-field">
-            <label>출신 학교/팀</label>
-            <input type="text" id="editAccOriginSchool" placeholder="예: FC서울U12">
+            <label>메모 (목록 요약)</label>
+            <input type="text" id="editAccMemo" placeholder="예: GK">
           </div>
-        </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-          <div class="admin-form-field">
-            <label>아버님 연락처</label>
-            <input type="text" id="editAccFatherPhone" placeholder="010-0000-0000">
-          </div>
-          <div class="admin-form-field">
-            <label>어머님 연락처</label>
-            <input type="text" id="editAccMotherPhone" placeholder="010-0000-0000">
-          </div>
-        </div>
-        <div class="admin-form-field">
-          <label>메모 (목록 요약)</label>
-          <input type="text" id="editAccMemo" placeholder="예: GK · 충암AA">
         </div>
         <div id="editAccStatusFlags" style="display:flex; gap:16px; align-items:center; flex-wrap:wrap; padding:10px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:10px;">
           <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:700; cursor:pointer; margin:0;">
@@ -3429,7 +3399,7 @@ async function api(payload, silent){
       }
 
       // Helper for fast fetch with strict timeout (Cloud Run GFE 안전 헤더 X-PDP-Session 사용)
-      async function requestEndpoint(baseUrl, timeoutMs = 4500) {
+      async function requestEndpoint(baseUrl, timeoutMs = 6500) {
         const controller = new AbortController();
         const tid = setTimeout(() => controller.abort(), timeoutMs);
         try {
@@ -3446,11 +3416,15 @@ async function api(payload, silent){
             method: 'POST',
             headers,
             credentials: isSameOriginUrl ? 'same-origin' : 'omit',
+            redirect: isSameOriginUrl ? 'manual' : 'follow',
             body: JSON.stringify(payload),
             signal: controller.signal
           });
 
-          if (res.status === 405 || res.status === 404) {
+          if (res.type === 'opaqueredirect' || res.status === 302 || res.status === 301) {
+            throw new Error('AUTH_REDIRECT');
+          }
+          if (res.status === 405 || res.status === 404 || res.status >= 500) {
             throw new Error(`STATUS_${res.status}`);
           }
 
@@ -3478,44 +3452,42 @@ async function api(payload, silent){
       const tierTimeout = forceServer ? 10000 : 6500;
       let lastServerErrData = null;
       let lastServerErrMsg = '';
+      let sawAuthRedirect = false;
 
       if (!isStaticHost && canTryServer) {
-        try {
-          const data = await requestEndpoint(pdpLocalUrl, tierTimeout);
-          activeBackendTier = 'pdp-local';
-          directFallbackUntil = 0;
-          if (isAdminServerAction && data && data.ok === false && String(data.error || '').includes('알 수 없는 액션')) {
-            lastServerErrData = data;
-          } else {
+        const localCandidates = [pdpLocalUrl, pdpLocalUrl, '/api'];
+        for (let idx = 0; idx < localCandidates.length; idx++) {
+          const ep = localCandidates[idx];
+          try {
+            if (idx === 1) await new Promise(r => setTimeout(r, 450));
+            const data = await requestEndpoint(ep, tierTimeout);
+            activeBackendTier = 'pdp-local';
+            directFallbackUntil = 0;
+            if (isAdminServerAction && data && data.ok === false && String(data.error || '').includes('알 수 없는 액션')) {
+              lastServerErrData = data;
+              continue;
+            }
             if (!isAdminServerAction && data && data.ok === false && window.isQuotaOrTimeoutErr && window.isQuotaOrTimeoutErr(data.error)) {
               const fb = await fallbackToLocal(data.error);
               if (fb) return fb;
             }
             return finalizeSuccess(data);
-          }
-        } catch (err) {
-          lastServerErrMsg = err.message || '';
-          try {
-            const data = await requestEndpoint('/api', forceServer ? 8000 : 5000);
-            activeBackendTier = 'pdp-local';
-            directFallbackUntil = 0;
-            if (isAdminServerAction && data && data.ok === false && String(data.error || '').includes('알 수 없는 액션')) {
-              lastServerErrData = data;
-            } else {
-              return finalizeSuccess(data);
+          } catch (err) {
+            if (err.message === 'AUTH_REDIRECT') {
+              sawAuthRedirect = true;
+              lastServerErrMsg = '접속 인증 세션 만료 (새로고침 필요)';
+              break;
             }
-          } catch (err2) {
-            lastServerErrMsg = err2.message || lastServerErrMsg;
-            console.warn('[API] Local /api/pdp bypassed:', err.message, err2.message);
+            lastServerErrMsg = err.message || lastServerErrMsg;
+            console.warn(`[API] Local ${ep} attempt failed:`, err.message);
           }
         }
       }
 
-      // Tier 2: Cloud Dedicated Server DB Engine (정적 호스트 또는 로컬 실패 시 백업 시도)
-      if (canTryServer && (isStaticHost || window.location.origin !== SHARED_CLOUD_ORIGIN)) {
-        const remoteUrls = isStaticHost
-          ? [`${SHARED_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`]
-          : [`${SHARED_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`, `${DEV_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`];
+      // Tier 2: Cloud Dedicated Server DB Engine (정적 외부 호스트에서만 원격 서버 호출; 동일 .run.app 간 교차 호출은 인증 브릿지 차단 방지)
+      const isRunAppOrigin = window.location.hostname.endsWith('.run.app') || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+      if (canTryServer && !sawAuthRedirect && (isStaticHost || (!isRunAppOrigin && window.location.origin !== SHARED_CLOUD_ORIGIN))) {
+        const remoteUrls = [`${SHARED_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`];
         for (const remoteUrl of remoteUrls) {
           if (!isStaticHost && remoteUrl.startsWith(window.location.origin)) continue;
           try {
@@ -3532,7 +3504,7 @@ async function api(payload, silent){
             }
             return finalizeSuccess(data);
           } catch (err) {
-            lastServerErrMsg = err.message || lastServerErrMsg;
+            if (!lastServerErrMsg) lastServerErrMsg = err.message || '';
             console.warn('[API] Cloud PDP endpoint unreachable:', err.message);
           }
         }
@@ -3540,9 +3512,17 @@ async function api(payload, silent){
 
       // 관리자/계정 보안 서버 액션은 클라이언트(Firestore) 폴백으로 절대 넘기지 않음
       if (isServerRequired) {
+        if (sawAuthRedirect) {
+          return {
+            ok: false,
+            error: '브라우저 접속 인증 세션이 만료되었습니다. 페이지 새로고침(F5 또는 Ctrl+Shift+R) 후 다시 시도해주세요.'
+          };
+        }
         return lastServerErrData || {
           ok: false,
-          error: `${isAdminServerAction ? '관리자' : '계정'} 전용 서버(/api/pdp)에 연결할 수 없습니다${lastServerErrMsg ? ` (${lastServerErrMsg})` : ''}. 잠시 후 다시 시도하거나 새로고침(Ctrl+Shift+R)해주세요.`
+          error: isStaticHost
+            ? '현재 외부 정적 주소에서는 보안 서버(/api/pdp)에 직접 연결할 수 없습니다. AI Studio 앱 주소에서 접속해주세요.'
+            : `${isAdminServerAction ? '관리자' : '계정'} 전용 서버(/api/pdp)에 연결할 수 없습니다${lastServerErrMsg ? ` (${lastServerErrMsg})` : ''}. 잠시 후 다시 시도하거나 새로고침(Ctrl+Shift+R)해주세요.`
         };
       }
 
@@ -3971,7 +3951,7 @@ function renderPlayerSidebar(){
       </div>
       <input type="file" id="sidebarPhotoInput" accept="image/*" style="display:none;" onchange="handleMatchPlayerPhoto(event)">
       <div style="font-size: 18px; font-weight: 900; color: #0f172a; margin-top: 12px; letter-spacing: -0.3px;">${esc(currentUser.name)}</div>
-      <div style="font-size: 11.5px; color: #64748b; margin-top: 3px;">${esc(getCohortValue(currentUser))}기 · ID: ${esc(currentUser.id)}${currentUser.memo ? ` · ${esc(currentUser.memo)}` : ''}</div>
+      <div style="font-size: 11.5px; color: #64748b; margin-top: 3px;">${esc(getCohortValue(currentUser))}년 · ID: ${esc(currentUser.id)}${currentUser.memo ? ` · ${esc(currentUser.memo)}` : ''}</div>
       <div style="display:flex; justify-content:center; gap:6px; flex-wrap:wrap; margin-top:10px;">
         <button class="btn-inline" style="font-size:11.5px; padding:5px 10px;" onclick="document.getElementById('sidebarPhotoInput').click()"><i class="fa fa-camera" style="color:#64748b;"></i> 사진 변경</button>
         <button class="btn-inline" style="font-size:11.5px; padding:5px 10px;" onclick="openSelfAccountModal()"><i class="fa fa-key" style="color:var(--red);"></i> ID/PW 변경</button>
@@ -6364,7 +6344,7 @@ function populateCoachPlayerDropdown() {
     const prevVal = cohortSel.value || 'active';
     let opts = `<option value="active">현역 선수 (전체)</option>`;
     activeCohorts.forEach(yr => {
-      opts += `<option value="active-cohort:${esc(yr)}">${esc(yr)}년 기수 (현역)</option>`;
+      opts += `<option value="active-cohort:${esc(yr)}">${esc(yr)}년 (현역)</option>`;
     });
     archiveYears.forEach(yr => {
       opts += `<option value="year:${esc(yr)}">${esc(yr)}년 졸업(보관)</option>`;
@@ -6757,7 +6737,10 @@ function renderAccountMgmtTab() {
     const dc = diaryCounts[p.id] || 0;
     return `<tr>
       <td style="width:40px;"><input type="checkbox" class="mgmt-row-check" value="${esc(p.id)}" ${isChecked ? 'checked' : ''} onchange="toggleMgmtSelect('${escJs(p.id)}', this.checked)" style="width:16px; height:16px; cursor:pointer;"></td>
-      <td style="font-weight:700; white-space:nowrap;">${esc(cohort)}년 · ${statusTxt}</td>
+      <td style="font-weight:700; white-space:nowrap;">
+        <button class="btn-inline" style="padding:3px 7px; font-size:11.5px; margin-right:4px;" onclick="openBatchArchiveModal('cohort',['${escJs(p.id)}'],'${escJs(cohort)}')" title="연도 수정">${esc(cohort)}년 <i class="fa fa-pen" style="font-size:10px; color:#64748b;"></i></button>
+        ${statusTxt}
+      </td>
       <td style="text-align:left; font-weight:800; white-space:nowrap;">
         ${p.photo ? `<img src="${getDriveImgUrl(p.photo)}" style="width:22px;height:22px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px;">` : ''}${esc(p.name)}
         <span style="color:#64748b; font-weight:500; font-size:11.5px;"> · ${esc(p.id)}</span>
@@ -6807,7 +6790,7 @@ function renderAccountMgmtTab() {
       </div>
     </div>
 
-    <h3 style="margin:0 0 10px; font-size:15px; font-weight:800; color:#0f172a;">선수 기수 · 졸업(보관) 관리</h3>
+    <h3 style="margin:0 0 10px; font-size:15px; font-weight:800; color:#0f172a;">선수 연도 · 졸업(보관) 관리</h3>
     <div class="mgmt-toolbar">
       <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
         <div class="mgmt-filter-tabs">
@@ -6816,7 +6799,7 @@ function renderAccountMgmtTab() {
           <button class="${mgmtStatusFilter === 'all' ? 'active' : ''}" onclick="setMgmtStatusFilter('all')">전체 (${allPlayers.length})</button>
         </div>
         <select onchange="onMgmtCohortFilterChange(this.value)" style="height:36px; padding:0 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px;">
-          <option value="all" ${mgmtCohortFilter === 'all' ? 'selected' : ''}>전체 기수</option>
+          <option value="all" ${mgmtCohortFilter === 'all' ? 'selected' : ''}>전체 연도</option>
           ${cohorts.map(y => `<option value="${esc(y)}" ${mgmtCohortFilter === y ? 'selected' : ''}>${esc(y)}년</option>`).join('')}
         </select>
       </div>
@@ -6828,7 +6811,7 @@ function renderAccountMgmtTab() {
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
         <button class="btn-inline btn-inline-black" onclick="openBatchArchiveModal('archive', [...mgmtSelectedIds], '2026')">선택 선수 졸업(보관) 처리</button>
         <button class="btn-inline btn-inline-green" onclick="batchRestoreSelected()">선택 선수 현역 복원</button>
-        <button class="btn-inline" onclick="openBatchArchiveModal('cohort', [...mgmtSelectedIds], '2027')">기수 태그 변경</button>
+        <button class="btn-inline" onclick="openBatchArchiveModal('cohort', [...mgmtSelectedIds], '2027')">소속 연도 변경</button>
       </div>
     </div>
 
@@ -6837,7 +6820,7 @@ function renderAccountMgmtTab() {
         <thead>
           <tr>
             <th style="width:40px;"><input type="checkbox" onchange="toggleMgmtSelectAll(this.checked)" style="width:16px; height:16px; cursor:pointer;" aria-label="전체 선택"></th>
-            <th>기수 · 상태</th>
+            <th>연도 · 상태</th>
             <th style="text-align:left;">선수 · 아이디</th>
             <th>보관 데이터</th>
             <th>관리</th>
@@ -6858,12 +6841,12 @@ function openBatchArchiveModal(mode, targetIds, defaultYear) {
   const lblEl = document.getElementById('batchArchiveYearLabel');
   const sumEl = document.getElementById('batchArchiveSummary');
   if (mode === 'cohort') {
-    titleEl.innerText = '기수 태그 변경';
-    lblEl.innerText = '변경할 기수 연도 (예: 2027)';
-    sumEl.innerText = `선택된 ${targetIds.length}명의 기수 태그를 변경합니다. 모든 기록은 그대로 유지됩니다.`;
+    titleEl.innerText = '소속 연도 변경';
+    lblEl.innerText = '변경할 소속 연도 (예: 2027)';
+    sumEl.innerText = `선택된 ${targetIds.length}명의 소속 연도를 변경합니다. 모든 기록은 그대로 유지됩니다.`;
   } else {
     titleEl.innerText = '선택 선수 졸업(보관) 처리';
-    lblEl.innerText = '졸업(보관) 연도 태그 (예: 2026)';
+    lblEl.innerText = '졸업(보관) 연도 (예: 2026)';
     sumEl.innerText = `선택된 ${targetIds.length}명을 졸업(보관) 처리합니다. 주기화·경기평가·포토일지 기록은 영구 보관되며, 해당 선수의 로그인은 차단됩니다.`;
   }
   openAdminModal('adminBatchArchiveModal');
@@ -6872,7 +6855,7 @@ function openBatchArchiveModal(mode, targetIds, defaultYear) {
 async function submitBatchArchive() {
   const mode = document.getElementById('batchArchiveMode').value;
   const yr = (document.getElementById('batchArchiveYearInput').value || '').trim();
-  if (!yr) { uiToast('연도 태그를 입력해주세요.', 'error'); return; }
+  if (!yr) { uiToast('연도를 입력해주세요.', 'error'); return; }
   const payload = mode === 'cohort'
     ? { action: 'adminBatchArchive', targetIds: pendingBatchIds, cohort: yr }
     : { action: 'adminBatchArchive', targetIds: pendingBatchIds, archived: true, cohort: yr, archivedYear: yr };
@@ -6881,8 +6864,11 @@ async function submitBatchArchive() {
   if (res.ok) {
     closeAdminModal('adminBatchArchiveModal');
     mgmtSelectedIds.clear();
-    uiToast(mode === 'cohort' ? `${res.updatedCount}명의 기수를 ${yr}년으로 변경했습니다.` : `${res.updatedCount}명을 ${yr}년 졸업(보관) 처리했습니다.`);
+    uiToast(mode === 'cohort' ? `${res.updatedCount}명의 소속 연도를 ${yr}년으로 변경했습니다.` : `${res.updatedCount}명을 ${yr}년 졸업(보관) 처리했습니다.`);
     await refreshAccountDataAfterChange();
+    if (document.getElementById('adminCredsModal')?.classList.contains('open')) {
+      await openAdminCredsModal();
+    }
   } else {
     await uiAlert(res.error || '처리 중 오류가 발생했습니다.', '오류');
   }
@@ -6918,9 +6904,6 @@ function openAdminCreateUserModal() {
   document.getElementById('newAccId').value = '';
   document.getElementById('newAccPw').value = '';
   document.getElementById('newAccPosition').value = '';
-  document.getElementById('newAccOriginSchool').value = '';
-  document.getElementById('newAccFatherPhone').value = '';
-  document.getElementById('newAccMotherPhone').value = '';
   document.getElementById('newAccMemo').value = '';
   document.getElementById('newAccErr').innerText = '';
   openAdminModal('adminCreateUserModal');
@@ -6933,14 +6916,11 @@ async function submitAdminCreateUser() {
   const id = (document.getElementById('newAccId').value || '').trim();
   const pw = (document.getElementById('newAccPw').value || '').trim();
   const position = (document.getElementById('newAccPosition')?.value || '').trim();
-  const originSchool = (document.getElementById('newAccOriginSchool')?.value || '').trim();
-  const fatherPhone = (document.getElementById('newAccFatherPhone')?.value || '').trim();
-  const motherPhone = (document.getElementById('newAccMotherPhone')?.value || '').trim();
   const memo = (document.getElementById('newAccMemo').value || '').trim();
   const errEl = document.getElementById('newAccErr');
   errEl.innerText = '';
   if (!name || !id || !pw) { errEl.innerText = '이름, 아이디, 비밀번호를 모두 입력해주세요.'; return; }
-  const res = await callAdminApi({ action: 'adminCreateUser', role, cohort, name, id, pw, position, originSchool, fatherPhone, motherPhone, memo }, () => submitAdminCreateUser());
+  const res = await callAdminApi({ action: 'adminCreateUser', role, cohort, name, id, pw, position, memo }, () => submitAdminCreateUser());
   if (!res) return;
   if (res.ok) {
     closeAdminModal('adminCreateUserModal');
@@ -6961,7 +6941,7 @@ function openSelfAccountModal() {
   const roleLabel = currentUser.role === 'player' ? '선수' : (currentUser.isAdmin ? '관리자' : '지도자');
   const infoEl = document.getElementById('selfAccInfoBox');
   if (infoEl) {
-    infoEl.innerHTML = `<strong>${esc(currentUser.name)}</strong> · ${roleLabel} · ${esc(getCohortValue(currentUser))}기<br>현재 로그인 아이디: <strong style="color:var(--red);">${esc(currentUser.id)}</strong>`;
+    infoEl.innerHTML = `<strong>${esc(currentUser.name)}</strong> · ${roleLabel} · ${esc(getCohortValue(currentUser))}년<br>현재 로그인 아이디: <strong style="color:var(--red);">${esc(currentUser.id)}</strong>`;
   }
   document.getElementById('selfNewId').value = currentUser.id || '';
   document.getElementById('selfNewPw').value = '';
@@ -7059,9 +7039,6 @@ async function openAdminEditUserModal(targetId) {
   document.getElementById('editAccNewId').value = u.id || '';
   document.getElementById('editAccNewPw').value = '';
   document.getElementById('editAccPosition').value = u.position || '';
-  document.getElementById('editAccOriginSchool').value = u.originSchool || '';
-  document.getElementById('editAccFatherPhone').value = u.fatherPhone || '';
-  document.getElementById('editAccMotherPhone').value = u.motherPhone || '';
   document.getElementById('editAccMemo').value = u.memo || '';
   const grantedEl = document.getElementById('editAccGranted');
   const archivedEl = document.getElementById('editAccArchived');
@@ -7083,9 +7060,6 @@ async function submitAdminEditUser() {
   const newId = (document.getElementById('editAccNewId').value || '').trim();
   const newPw = (document.getElementById('editAccNewPw').value || '').trim();
   const position = (document.getElementById('editAccPosition').value || '').trim();
-  const originSchool = (document.getElementById('editAccOriginSchool').value || '').trim();
-  const fatherPhone = (document.getElementById('editAccFatherPhone').value || '').trim();
-  const motherPhone = (document.getElementById('editAccMotherPhone').value || '').trim();
   const memo = (document.getElementById('editAccMemo').value || '').trim();
   const granted = document.getElementById('editAccGranted').checked;
   const archived = document.getElementById('editAccArchived').checked;
@@ -7111,9 +7085,6 @@ async function submitAdminEditUser() {
     role,
     cohort,
     position,
-    originSchool,
-    fatherPhone,
-    motherPhone,
     memo,
     granted,
     archived,
@@ -7213,9 +7184,12 @@ function renderAdminCredsModalBody() {
     </tr>`).join('');
 
   const playerRows = filteredPlayers.length ? filteredPlayers.map(p => {
-    const statusTxt = p.archived ? `${esc(getArchiveYearValue(p))} · 졸업` : `${esc(getCohortValue(p))} · 현역`;
+    const yr = p.archived ? getArchiveYearValue(p) : getCohortValue(p);
+    const statusTxt = p.archived ? `${esc(yr)}년 · 졸업` : `${esc(yr)}년 · 현역`;
     return `<tr>
-      <td style="font-weight:700; white-space:nowrap; color:${p.archived ? '#64748b' : '#0f172a'};">${statusTxt}</td>
+      <td style="font-weight:700; white-space:nowrap; color:${p.archived ? '#64748b' : '#0f172a'};">
+        <button class="btn-inline" style="padding:3px 7px; font-size:11.5px;" onclick="openBatchArchiveModal('cohort',['${escJs(p.id)}'],'${escJs(getCohortValue(p))}')" title="연도 수정">${statusTxt} <i class="fa fa-pen" style="font-size:10px; color:#64748b;"></i></button>
+      </td>
       <td style="font-weight:700; white-space:nowrap;">${esc(p.name)}</td>
       <td style="color:#64748b; white-space:nowrap;">${esc(p.memo || '-')}</td>
       <td style="color:var(--red); font-weight:800; white-space:nowrap;">${esc(p.id)}</td>
@@ -7255,7 +7229,7 @@ function renderAdminCredsModalBody() {
           <button class="${credsStatusFilter === 'archived' ? 'active' : ''}" onclick="setCredsStatusFilter('archived')">졸업·보관</button>
         </div>
         <select onchange="onCredsCohortFilterChange(this.value)" style="height:32px; padding:0 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px;">
-          <option value="all" ${credsCohortFilter === 'all' ? 'selected' : ''}>전체 기수</option>
+          <option value="all" ${credsCohortFilter === 'all' ? 'selected' : ''}>전체 연도</option>
           ${cohorts.map(y => `<option value="${esc(y)}" ${credsCohortFilter === y ? 'selected' : ''}>${esc(y)}년</option>`).join('')}
         </select>
       </div>
@@ -7263,7 +7237,7 @@ function renderAdminCredsModalBody() {
     <div class="table-responsive">
       <table class="data-grid" style="min-width:680px;">
         <thead>
-          <tr><th>기수 / 상태</th><th>성명</th><th>메모</th><th>아이디 (ID)</th><th>비밀번호</th><th>테스트 · 관리</th></tr>
+          <tr><th>연도 / 상태</th><th>성명</th><th>메모</th><th>아이디 (ID)</th><th>비밀번호</th><th>테스트 · 관리</th></tr>
         </thead>
         <tbody>${playerRows}</tbody>
       </table>
@@ -7393,7 +7367,7 @@ function renderDashboardFromData(res) {
   const filterOptions = `<option value="active" ${dashboardCohortFilter === 'active' ? 'selected' : ''}>현역 선수 전체 (${allPlayers.length - archivedCount}명)</option>` +
     activeCohorts.map(yr => {
       const cnt = allPlayers.filter(p => !p.archived && getCohortValue(p) === yr).length;
-      return `<option value="active-cohort:${esc(yr)}" ${dashboardCohortFilter === 'active-cohort:' + yr ? 'selected' : ''}>${esc(yr)}년 기수 현역 (${cnt}명)</option>`;
+      return `<option value="active-cohort:${esc(yr)}" ${dashboardCohortFilter === 'active-cohort:' + yr ? 'selected' : ''}>${esc(yr)}년 현역 (${cnt}명)</option>`;
     }).join('') +
     archiveYears.map(yr => `<option value="year:${esc(yr)}" ${dashboardCohortFilter === 'year:' + yr ? 'selected' : ''}>${esc(yr)}년 졸업</option>`).join('') +
     `<option value="all" ${dashboardCohortFilter === 'all' ? 'selected' : ''}>전체 선수 (${allPlayers.length}명)</option>`;
@@ -8920,12 +8894,12 @@ async function deleteBugReportAction(reportId) {
    ========================================================================== */
 const UPDATES = [
   {
-    id: 'v2.1.1',
+    id: 'v2.1.2',
     date: '2026-12-22',
     changes: [
-      '2027년도 FC서울 U13 입단 신입생 17명 계정 일괄 등록 및 2027년 기수 필터 지원',
-      '선수/지도자 본인 계정 [내 계정(ID/PW)] 직접 수정 기능 추가 (아이디 변경 시 기존 일지·경기평가·포토일지 자동 연동)',
-      'ADMIN 관리자 전용 전체 계정 수정 기능(이름·ID·비밀번호·기수·포지션·출신·학부모 연락처·승인/졸업) 강화'
+      '2027년도 FC서울 U13 입단 신입생 17명 계정 등록 및 2027년 연도별 필터·연도 직접 수정 지원',
+      '선수/지도자 본인 계정 [내 계정(ID/PW)] 직접 수정 및 ADMIN 관리자 전용 전체 계정(이름·ID·비밀번호·연도·포지션·승인/졸업) 수정 기능 적용',
+      '불필요한 출신팀·보호자 연락처 항목 제거 및 전용 서버(/api/pdp) 연결 안정성 보강'
     ]
   },
   {

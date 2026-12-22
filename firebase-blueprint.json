@@ -15,8 +15,7 @@
         "archived": { "type": "boolean", "description": "Whether graduated/archived" },
         "archivedYear": { "type": "string", "description": "Graduation/archive year" },
         "archivedAt": { "type": "string", "description": "Graduation ISO timestamp" },
-        "memo": { "type": "string", "description": "Position and school summary note" },
-        "originSchool": { "type": "string", "description": "Previous school or club" },
+        "memo": { "type": "string", "description": "Position or user summary note" },
         "position": { "type": "string", "description": "Player position" },
         "createdAt": { "type": "string", "description": "Account creation ISO timestamp" }
       },

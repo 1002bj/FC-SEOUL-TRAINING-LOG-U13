@@ -15,6 +15,7 @@ import {
   query,
   where,
   updateDoc,
+  deleteField,
   limit,
   setLogLevel
 } from 'firebase/firestore';
@@ -379,7 +380,7 @@ app.use(express.urlencoded({ extended: true, limit: '60mb' }));
 // CORS and Cache-Control headers for all API routes (reflect trusted origins)
 app.use('/api', (req, res, next) => {
   const origin = req.headers.origin;
-  if (origin && /^https?:\/\/(localhost(:\d+)?|127\.0\.0\.1(:\d+)?|[^/]+\.run\.app)$/i.test(origin)) {
+  if (origin && /^https?:\/\/(localhost(:\d+)?|127\.0\.0\.1(:\d+)?|[^/]+\.(run\.app|github\.io|vercel\.app|pages\.dev|netlify\.app|web\.app))$/i.test(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
   }
@@ -783,7 +784,6 @@ function sanitizeUserForClient(u) {
     archivedYear: isArchived ? String(u.archivedYear || cohort) : String(u.archivedYear || ''),
     archivedAt: u.archivedAt || '',
     memo: String(u.memo || ''),
-    originSchool: String(u.originSchool || ''),
     position: String(u.position || '')
   };
 }
@@ -792,9 +792,7 @@ function sanitizeUserForAdmin(u) {
   return {
     ...sanitizeUserForClient(u),
     pw: u.pw || '',
-    hasPw: Boolean(u.pw && u.isSynced),
-    fatherPhone: String(u.fatherPhone || ''),
-    motherPhone: String(u.motherPhone || '')
+    hasPw: Boolean(u.pw && u.isSynced)
   };
 }
 
@@ -1331,7 +1329,7 @@ async function handleApiRequest(req, res) {
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
-      // 8-4. ADMIN 전용 체크박스 일괄 졸업(보관) / 복원 / 기수 변경
+      // 8-4. ADMIN 전용 체크박스 일괄 졸업(보관) / 복원 / 연도 변경
       case 'adminBatchArchive': {
         if (!requireAdminSession(req, res)) return;
         const targetIds = Array.isArray(payload.targetIds) ? payload.targetIds.map(id => String(id).trim()).filter(Boolean) : [];
@@ -1385,12 +1383,9 @@ async function handleApiRequest(req, res) {
         const name = String(payload.name || '').trim();
         const role = payload.role === 'coach' ? 'coach' : 'player';
         const cohort = String(payload.cohort || '2027').trim() || '2027';
-        const originSchool = String(payload.originSchool || '').trim();
         const position = String(payload.position || '').trim();
-        const fatherPhone = String(payload.fatherPhone || '').trim();
-        const motherPhone = String(payload.motherPhone || '').trim();
         const rawMemo = String(payload.memo || '').trim();
-        const memo = rawMemo || [position, originSchool].filter(Boolean).join(' · ');
+        const memo = rawMemo || position;
 
         if (!id || !pw || !name) {
           return res.json({ ok: false, error: '아이디, 비밀번호, 이름을 모두 입력해주세요.' });
@@ -1418,10 +1413,7 @@ async function handleApiRequest(req, res) {
           archivedYear: '',
           archivedAt: '',
           memo,
-          originSchool,
           position,
-          fatherPhone,
-          motherPhone,
           isSynced: true,
           createdAt: new Date().toISOString()
         };
@@ -1446,12 +1438,9 @@ async function handleApiRequest(req, res) {
         const newPw = payload.newPw !== undefined ? String(payload.newPw).trim() : '';
         const role = payload.role === 'coach' ? 'coach' : (payload.role === 'player' ? 'player' : targetUser.role);
         const cohort = payload.cohort !== undefined ? (String(payload.cohort).trim() || '2026') : (targetUser.cohort || '2026');
-        const originSchool = payload.originSchool !== undefined ? String(payload.originSchool).trim() : String(targetUser.originSchool || '');
         const position = payload.position !== undefined ? String(payload.position).trim() : String(targetUser.position || '');
-        const fatherPhone = payload.fatherPhone !== undefined ? String(payload.fatherPhone).trim() : String(targetUser.fatherPhone || '');
-        const motherPhone = payload.motherPhone !== undefined ? String(payload.motherPhone).trim() : String(targetUser.motherPhone || '');
         const rawMemo = payload.memo !== undefined ? String(payload.memo).trim() : String(targetUser.memo || '');
-        const memo = rawMemo || [position, originSchool].filter(Boolean).join(' · ');
+        const memo = rawMemo || position;
 
         if (!name) {
           return res.json({ ok: false, error: '이름을 입력해주세요.' });
@@ -1489,11 +1478,11 @@ async function handleApiRequest(req, res) {
         }
 
         targetUser.cohort = cohort;
-        targetUser.originSchool = originSchool;
         targetUser.position = position;
-        targetUser.fatherPhone = fatherPhone;
-        targetUser.motherPhone = motherPhone;
         targetUser.memo = memo;
+        delete targetUser.originSchool;
+        delete targetUser.fatherPhone;
+        delete targetUser.motherPhone;
         targetUser.updatedAt = new Date().toISOString();
         if (newPw) {
           targetUser.pw = newPw;
@@ -1501,6 +1490,11 @@ async function handleApiRequest(req, res) {
         }
 
         const updatedUser = migrateUserId(targetId, newId, name);
+        mirrorWriteToFirestore(updateDoc(doc(db, 'users', updatedUser.id), {
+          originSchool: deleteField(),
+          fatherPhone: deleteField(),
+          motherPhone: deleteField()
+        }));
         return res.json({
           ok: true,
           user: sanitizeUserForAdmin(updatedUser),
