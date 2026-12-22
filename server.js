@@ -678,6 +678,96 @@ function requireAdminSession(req, res) {
   return session;
 }
 
+function isValidUserId(id) {
+  return typeof id === 'string' && /^[a-zA-Z0-9._@-]{2,64}$/.test(id);
+}
+
+async function verifyUserPassword(user, candidatePw) {
+  if (!user || !candidatePw) return false;
+  if (user.isSynced && user.pw && user.pw === candidatePw) return true;
+  if (!user.pw) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 4500);
+      const gasRes = await fetch(GAS_WEBAPP_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'login', id: user.id, pw: candidatePw }),
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+      const gasData = await gasRes.json();
+      if (gasData && gasData.ok) {
+        user.pw = candidatePw;
+        user.isSynced = true;
+        return true;
+      }
+    } catch (e) {}
+  }
+  return false;
+}
+
+function migrateUserId(oldId, newId, updatedName) {
+  const user = serverCache.users[oldId];
+  if (!user) return null;
+  const finalId = newId || oldId;
+  const finalName = updatedName !== undefined ? updatedName : user.name;
+
+  if (finalId !== oldId) {
+    delete serverCache.users[oldId];
+    user.id = finalId;
+    serverCache.users[finalId] = user;
+    mirrorWriteToFirestore(deleteDoc(doc(db, 'users', oldId)));
+    for (const [, info] of activeSessions.entries()) {
+      if (info && info.userId === oldId) {
+        info.userId = finalId;
+      }
+    }
+  }
+  if (finalName !== undefined) {
+    user.name = finalName;
+  }
+
+  // Re-link entries, diaries, matchEvaluations, and bugReports to new ID / updated name
+  Object.values(serverCache.entries).forEach(e => {
+    if (!e || e.playerId !== oldId) return;
+    e.playerId = finalId;
+    if (finalName) e.playerName = finalName;
+    if (e.entryId) {
+      mirrorWriteToFirestore(setDoc(doc(db, 'entries', e.entryId), { playerId: finalId, playerName: e.playerName || '' }, { merge: true }));
+    }
+  });
+  Object.values(serverCache.diaries).forEach(d => {
+    if (!d || d.playerId !== oldId) return;
+    d.playerId = finalId;
+    if (finalName) d.playerName = finalName;
+    if (d.diaryId) {
+      mirrorWriteToFirestore(setDoc(doc(db, 'diaries', d.diaryId), { playerId: finalId, playerName: d.playerName || '' }, { merge: true }));
+    }
+  });
+  Object.values(serverCache.matchEvaluations).forEach(m => {
+    if (!m || m.playerId !== oldId) return;
+    m.playerId = finalId;
+    if (finalName) m.playerName = finalName;
+    const mid = m.matchId || m.id;
+    if (mid) {
+      mirrorWriteToFirestore(setDoc(doc(db, 'matchEvaluations', mid), { playerId: finalId, playerName: m.playerName || '' }, { merge: true }));
+    }
+  });
+  Object.values(serverCache.bugReports).forEach(r => {
+    if (!r || r.userId !== oldId) return;
+    r.userId = finalId;
+    if (finalName) r.userName = finalName;
+    if (r.id) {
+      mirrorWriteToFirestore(setDoc(doc(db, 'bugReports', r.id), { userId: finalId, userName: r.userName || '' }, { merge: true }));
+    }
+  });
+
+  mirrorWriteToFirestore(setDoc(doc(db, 'users', finalId), user, { merge: true }));
+  persistServerCacheToDisk();
+  return user;
+}
+
 function sanitizeUserForClient(u) {
   const isArchived = u.archived === true;
   const cohort = String(u.cohort || '2026').trim() || '2026';
@@ -692,7 +782,19 @@ function sanitizeUserForClient(u) {
     archived: isArchived,
     archivedYear: isArchived ? String(u.archivedYear || cohort) : String(u.archivedYear || ''),
     archivedAt: u.archivedAt || '',
-    memo: String(u.memo || '')
+    memo: String(u.memo || ''),
+    originSchool: String(u.originSchool || ''),
+    position: String(u.position || '')
+  };
+}
+
+function sanitizeUserForAdmin(u) {
+  return {
+    ...sanitizeUserForClient(u),
+    pw: u.pw || '',
+    hasPw: Boolean(u.pw && u.isSynced),
+    fatherPhone: String(u.fatherPhone || ''),
+    motherPhone: String(u.motherPhone || '')
   };
 }
 
@@ -887,10 +989,18 @@ async function handleApiRequest(req, res) {
         return res.json({ ok: true, ids, _engine: 'pdp-server-db' });
       }
 
-      // 4. 비밀번호 재설정
+      // 4. 비밀번호 변경 (로그인 화면 — 현재 비밀번호 확인 필수)
       case 'resetPw': {
-        const { id, name, newPw } = payload;
-        if (!id || !name || !newPw) return res.json({ ok: false, error: '모든 항목을 입력해주세요.' });
+        const id = String(payload.id || '').trim();
+        const name = String(payload.name || '').trim();
+        const currentPw = String(payload.currentPw || '').trim();
+        const newPw = String(payload.newPw || '').trim();
+        if (!id || !name || !currentPw || !newPw) {
+          return res.json({ ok: false, error: '아이디, 이름, 현재 비밀번호, 새 비밀번호를 모두 입력해주세요. (비밀번호를 잊으신 경우 관리자에게 초기화를 요청하세요.)' });
+        }
+        if (newPw.length < 4) {
+          return res.json({ ok: false, error: '새 비밀번호는 4자 이상 입력해주세요.' });
+        }
         await ensureServerCacheSeeded();
         let user = serverCache.users[id] || null;
 
@@ -911,6 +1021,14 @@ async function handleApiRequest(req, res) {
         }
         if (user.name !== name) {
           return res.json({ ok: false, error: '가입된 이름과 일치하지 않습니다.' });
+        }
+        if (user.role === 'player' && user.archived === true) {
+          return res.json({ ok: false, error: '졸업(보관) 처리된 계정입니다. 지도자에게 문의하세요.' });
+        }
+
+        const verified = await verifyUserPassword(user, currentPw);
+        if (!verified) {
+          return res.json({ ok: false, error: '현재 비밀번호가 일치하지 않습니다. 비밀번호를 잊으신 경우 관리자에게 초기화를 요청해주세요.' });
         }
 
         user.pw = newPw;
@@ -972,17 +1090,106 @@ async function handleApiRequest(req, res) {
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
-      // 7-1. 사용자 프로필 사진 수정
+      // 7-1. 사용자 프로필 사진 수정 (본인 또는 관리자 세션 확인)
       case 'updateUserPhoto': {
-        const { userId, photo } = payload;
+        const session = getAuthenticatedSession(req);
+        const userId = String(payload.userId || '').trim();
         if (!userId) return res.json({ ok: false, error: '사용자 ID가 필요합니다.' });
-        const safePhoto = extractDataUrlToApiFile(photo || '', `user_${sanitizeFileId(userId)}`);
+        if (!session) {
+          return res.json({ ok: false, code: 'AUTH_REQUIRED', error: '세션 확인이 필요합니다. 다시 로그인하거나 비밀번호를 확인해주세요.' });
+        }
+        if (!session.user.isAdmin && session.user.id !== userId) {
+          return res.json({ ok: false, error: '본인의 프로필 사진만 수정할 수 있습니다.' });
+        }
+        const safePhoto = extractDataUrlToApiFile(payload.photo || '', `user_${sanitizeFileId(userId)}`);
         if (serverCache.users[userId]) {
           serverCache.users[userId].photo = safePhoto;
           persistServerCacheToDisk();
         }
         mirrorWriteToFirestore(updateDoc(doc(db, 'users', userId), { photo: safePhoto }));
         return res.json({ ok: true, photo: safePhoto, _engine: 'pdp-server-db' });
+      }
+
+      // 7-2. 본인 계정(아이디 / 비밀번호) 직접 수정 (선수·지도자 본인 확인 필수, 권한 필드 변경 불가)
+      case 'updateSelfCredentials': {
+        await ensureServerCacheSeeded();
+        const session = getAuthenticatedSession(req);
+        const currentId = String(payload.currentId || (session ? session.user.id : '')).trim();
+        const currentPw = String(payload.currentPw || '');
+        const rawNewId = payload.newId !== undefined ? String(payload.newId).trim() : currentId;
+        const newPw = payload.newPw !== undefined ? String(payload.newPw).trim() : '';
+
+        if (!currentId || !currentPw) {
+          return res.json({ ok: false, error: '현재 비밀번호를 입력해주세요.' });
+        }
+        if (session && session.user.id !== currentId) {
+          return res.json({ ok: false, error: '본인의 계정만 수정할 수 있습니다.' });
+        }
+
+        const user = serverCache.users[currentId];
+        if (!user) {
+          return res.json({ ok: false, error: '계정 정보를 찾을 수 없습니다.' });
+        }
+        if (user.role === 'player' && user.archived === true) {
+          return res.json({ ok: false, error: '졸업(보관) 처리된 계정입니다. 지도자에게 문의하세요.' });
+        }
+
+        const verified = await verifyUserPassword(user, currentPw);
+        if (!verified) {
+          return res.json({ ok: false, error: '현재 비밀번호가 일치하지 않습니다.' });
+        }
+
+        const targetNewId = rawNewId || currentId;
+        const isIdChanged = targetNewId !== currentId;
+        const isPwChanged = newPw.length > 0;
+
+        if (!isIdChanged && !isPwChanged) {
+          return res.json({ ok: false, error: '변경할 새 아이디 또는 새 비밀번호를 입력해주세요.' });
+        }
+
+        if (isIdChanged) {
+          if (!isValidUserId(targetNewId)) {
+            return res.json({ ok: false, error: '아이디는 2~64자의 영문, 숫자, .(점), _, @, - 만 사용할 수 있습니다.' });
+          }
+          if (serverCache.users[targetNewId]) {
+            return res.json({ ok: false, error: '이미 사용 중인 아이디입니다. 다른 아이디를 입력해주세요.' });
+          }
+        }
+
+        if (isPwChanged && newPw.length < 4) {
+          return res.json({ ok: false, error: '새 비밀번호는 4자 이상 입력해주세요.' });
+        }
+
+        if (isPwChanged) {
+          user.pw = newPw;
+          user.isSynced = true;
+        }
+
+        const updatedUser = isIdChanged ? migrateUserId(currentId, targetNewId) : user;
+        if (!isIdChanged) {
+          persistServerCacheToDisk();
+          mirrorWriteToFirestore(setDoc(doc(db, 'users', currentId), { pw: updatedUser.pw, isSynced: true }, { merge: true }));
+        }
+
+        if (isPwChanged && !isIdChanged) {
+          try {
+            fetch(GAS_WEBAPP_URL, {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({ action: 'resetPw', id: updatedUser.id, name: updatedUser.name, newPw: updatedUser.pw })
+            }).catch(() => {});
+          } catch (e) {}
+        }
+
+        const freshToken = issueSessionToken(updatedUser);
+        return res.json({
+          ok: true,
+          user: sanitizeUserForClient(updatedUser),
+          sessionToken: freshToken,
+          oldId: currentId,
+          newId: updatedUser.id,
+          _engine: 'pdp-server-db'
+        });
       }
 
       // 8. 계정 삭제 (관리자 전용)
@@ -1046,9 +1253,7 @@ async function handleApiRequest(req, res) {
         });
 
         const all = Object.values(serverCache.users).map(u => ({
-          ...sanitizeUserForClient(u),
-          pw: u.pw || '',
-          hasPw: Boolean(u.pw && u.isSynced),
+          ...sanitizeUserForAdmin(u),
           entryCount: entryCounts[u.id] || 0,
           matchCount: matchCounts[u.id] || 0,
           diaryCount: diaryCounts[u.id] || 0
@@ -1068,6 +1273,17 @@ async function handleApiRequest(req, res) {
           });
 
         return res.json({ ok: true, coaches, players, _engine: 'pdp-server-db' });
+      }
+
+      // 8-1a. ADMIN 전용 단건 계정 상세 조회 (수정 모달용)
+      case 'adminGetUser': {
+        if (!requireAdminSession(req, res)) return;
+        const targetId = String(payload.targetId || '').trim();
+        const u = serverCache.users[targetId];
+        if (!u) {
+          return res.json({ ok: false, error: '대상 계정을 찾을 수 없습니다.' });
+        }
+        return res.json({ ok: true, user: sanitizeUserForAdmin(u), _engine: 'pdp-server-db' });
       }
 
       // 8-2. ADMIN 전용 바로 접속 (테스트 계정 세션 발급)
@@ -1169,10 +1385,18 @@ async function handleApiRequest(req, res) {
         const name = String(payload.name || '').trim();
         const role = payload.role === 'coach' ? 'coach' : 'player';
         const cohort = String(payload.cohort || '2027').trim() || '2027';
-        const memo = String(payload.memo || '').trim();
+        const originSchool = String(payload.originSchool || '').trim();
+        const position = String(payload.position || '').trim();
+        const fatherPhone = String(payload.fatherPhone || '').trim();
+        const motherPhone = String(payload.motherPhone || '').trim();
+        const rawMemo = String(payload.memo || '').trim();
+        const memo = rawMemo || [position, originSchool].filter(Boolean).join(' · ');
 
         if (!id || !pw || !name) {
           return res.json({ ok: false, error: '아이디, 비밀번호, 이름을 모두 입력해주세요.' });
+        }
+        if (!isValidUserId(id)) {
+          return res.json({ ok: false, error: '아이디는 2~64자의 영문, 숫자, .(점), _, @, - 만 사용할 수 있습니다.' });
         }
         if (pw.length < 4) {
           return res.json({ ok: false, error: '비밀번호는 4자 이상 입력해주세요.' });
@@ -1194,6 +1418,10 @@ async function handleApiRequest(req, res) {
           archivedYear: '',
           archivedAt: '',
           memo,
+          originSchool,
+          position,
+          fatherPhone,
+          motherPhone,
           isSynced: true,
           createdAt: new Date().toISOString()
         };
@@ -1202,6 +1430,84 @@ async function handleApiRequest(req, res) {
         mirrorWriteToFirestore(setDoc(doc(db, 'users', id), newUser));
 
         return res.json({ ok: true, user: sanitizeUserForClient(newUser), _engine: 'pdp-server-db' });
+      }
+
+      // 8-6. ADMIN 전용 계정 전체 정보 수정 (관리자만 모든 계정 수정 가능)
+      case 'adminUpdateUser': {
+        if (!requireAdminSession(req, res)) return;
+        const targetId = String(payload.targetId || '').trim();
+        const targetUser = serverCache.users[targetId];
+        if (!targetId || !targetUser) {
+          return res.json({ ok: false, error: '대상 계정을 찾을 수 없습니다.' });
+        }
+
+        const newId = payload.newId !== undefined ? String(payload.newId).trim() : targetId;
+        const name = payload.name !== undefined ? String(payload.name).trim() : targetUser.name;
+        const newPw = payload.newPw !== undefined ? String(payload.newPw).trim() : '';
+        const role = payload.role === 'coach' ? 'coach' : (payload.role === 'player' ? 'player' : targetUser.role);
+        const cohort = payload.cohort !== undefined ? (String(payload.cohort).trim() || '2026') : (targetUser.cohort || '2026');
+        const originSchool = payload.originSchool !== undefined ? String(payload.originSchool).trim() : String(targetUser.originSchool || '');
+        const position = payload.position !== undefined ? String(payload.position).trim() : String(targetUser.position || '');
+        const fatherPhone = payload.fatherPhone !== undefined ? String(payload.fatherPhone).trim() : String(targetUser.fatherPhone || '');
+        const motherPhone = payload.motherPhone !== undefined ? String(payload.motherPhone).trim() : String(targetUser.motherPhone || '');
+        const rawMemo = payload.memo !== undefined ? String(payload.memo).trim() : String(targetUser.memo || '');
+        const memo = rawMemo || [position, originSchool].filter(Boolean).join(' · ');
+
+        if (!name) {
+          return res.json({ ok: false, error: '이름을 입력해주세요.' });
+        }
+        if (newId !== targetId) {
+          if (!isValidUserId(newId)) {
+            return res.json({ ok: false, error: '아이디는 2~64자의 영문, 숫자, .(점), _, @, - 만 사용할 수 있습니다.' });
+          }
+          if (serverCache.users[newId]) {
+            return res.json({ ok: false, error: '이미 사용 중인 아이디입니다.' });
+          }
+        }
+        if (newPw && newPw.length < 4) {
+          return res.json({ ok: false, error: '비밀번호는 4자 이상 입력해주세요.' });
+        }
+
+        // Protect primary admin account from accidental lockout
+        if (targetUser.isAdmin) {
+          targetUser.role = 'coach';
+          targetUser.granted = true;
+          targetUser.archived = false;
+        } else {
+          targetUser.role = role;
+          if (typeof payload.granted === 'boolean') targetUser.granted = payload.granted;
+          if (typeof payload.archived === 'boolean') {
+            targetUser.archived = payload.archived;
+            if (payload.archived) {
+              targetUser.archivedYear = String(payload.archivedYear || cohort || '2026').trim();
+              targetUser.archivedAt = targetUser.archivedAt || new Date().toISOString();
+            } else {
+              targetUser.archivedYear = '';
+              targetUser.archivedAt = '';
+            }
+          }
+        }
+
+        targetUser.cohort = cohort;
+        targetUser.originSchool = originSchool;
+        targetUser.position = position;
+        targetUser.fatherPhone = fatherPhone;
+        targetUser.motherPhone = motherPhone;
+        targetUser.memo = memo;
+        targetUser.updatedAt = new Date().toISOString();
+        if (newPw) {
+          targetUser.pw = newPw;
+          targetUser.isSynced = true;
+        }
+
+        const updatedUser = migrateUserId(targetId, newId, name);
+        return res.json({
+          ok: true,
+          user: sanitizeUserForAdmin(updatedUser),
+          oldId: targetId,
+          newId: updatedUser.id,
+          _engine: 'pdp-server-db'
+        });
       }
 
       // 9. 주기화 일지 목록 (전용 서버 DB 즉시 응답)

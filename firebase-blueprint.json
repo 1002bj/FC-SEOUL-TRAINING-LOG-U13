@@ -11,6 +11,13 @@
         "photo": { "type": "string", "description": "Profile photo URL or base64" },
         "granted": { "type": "boolean", "description": "Approval status by administrator" },
         "isAdmin": { "type": "boolean", "description": "Whether user is an administrator" },
+        "cohort": { "type": "string", "description": "Entry cohort year (e.g. 2026, 2027)" },
+        "archived": { "type": "boolean", "description": "Whether graduated/archived" },
+        "archivedYear": { "type": "string", "description": "Graduation/archive year" },
+        "archivedAt": { "type": "string", "description": "Graduation ISO timestamp" },
+        "memo": { "type": "string", "description": "Position and school summary note" },
+        "originSchool": { "type": "string", "description": "Previous school or club" },
+        "position": { "type": "string", "description": "Player position" },
         "createdAt": { "type": "string", "description": "Account creation ISO timestamp" }
       },
       "required": ["id", "name", "role"]
