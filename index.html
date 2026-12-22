@@ -3128,6 +3128,12 @@ function getPdpOrigin() {
 }
 const CLOUD_BACKEND_URL = SHARED_CLOUD_ORIGIN + "/api/pdp";
 let activeBackendTier = null; // 'pdp-local', 'pdp-cloud', or 'direct'
+let directFallbackUntil = 0; // 일시적 장애 시 짧은 쿨다운만 적용 (영구 'direct' 고착 방지)
+// api() 내부에서 안전하게 참조하도록 상단 선언 (TDZ 방지)
+var currentSessionToken = '';
+var adminReturnState = null;
+var pendingAdminRetry = null;
+var activeCoachTab = 'dashboard';
 
 function postProcessData(data) {
   if (!data) return;
@@ -3162,6 +3168,11 @@ const WRITE_ACTIONS = new Set([
   'saveDiary', 'updateDiaryMemo', 'deleteDiary', 'saveMatchEvaluation',
   'deleteMatchEvaluation', 'batchUpdateMatchMeta', 'uploadFile',
   'submitBugReport', 'replyBugReport', 'deleteBugReport', 'migrateFromSheet'
+]);
+const SERVER_ONLY_ADMIN_ACTIONS = new Set([
+  'adminListCredentials', 'adminImpersonate', 'adminResetPw',
+  'adminBatchArchive', 'adminCreateUser', 'setRoleAndApprove',
+  'setPermission', 'deleteUser', 'logout'
 ]);
 const inFlightReadRequests = new Map();
 const clientReadCache = new Map();
@@ -3209,6 +3220,8 @@ async function api(payload, silent){
   const action = payload && payload.action ? payload.action : '';
   const isRead = READ_ONLY_ACTIONS.has(action);
   const isWrite = WRITE_ACTIONS.has(action);
+  const isAdminServerAction = SERVER_ONLY_ADMIN_ACTIONS.has(action);
+  const forceServer = isAdminServerAction || action === 'login';
   const reqKey = isRead ? JSON.stringify(payload) : '';
 
   // 쓰기 요청 시 클라이언트 메모리 캐시 즉시 무효화
@@ -3282,7 +3295,7 @@ async function api(payload, silent){
             'Content-Type': 'application/json',
             'Accept': 'application/json'
           };
-          if (typeof currentSessionToken === 'string' && currentSessionToken) {
+          if (currentSessionToken) {
             headers['Authorization'] = `Bearer ${currentSessionToken}`;
           }
           const res = await fetch(url, {
@@ -3316,33 +3329,61 @@ async function api(payload, silent){
       // Tier 1: Dedicated Unlimited Server DB Engine (/api/pdp/:action -> /api)
       const isStaticHost = isStaticHostOrigin();
       const pdpLocalUrl = action ? `/api/pdp/${encodeURIComponent(action)}` : '/api/pdp';
+      const canTryServer = forceServer || activeBackendTier !== 'direct' || Date.now() >= directFallbackUntil;
+      const tierTimeout = forceServer ? 10000 : 6500;
+      let lastServerErrData = null;
 
-      if (!isStaticHost && activeBackendTier !== 'direct') {
+      if (!isStaticHost && canTryServer) {
         try {
-          const data = await requestEndpoint(pdpLocalUrl, 6500);
+          const data = await requestEndpoint(pdpLocalUrl, tierTimeout);
           activeBackendTier = 'pdp-local';
-          if (data && data.ok === false && window.isQuotaOrTimeoutErr && window.isQuotaOrTimeoutErr(data.error)) {
-            const fb = await fallbackToLocal(data.error);
-            if (fb) return fb;
+          directFallbackUntil = 0;
+          if (isAdminServerAction) {
+            if (data && data.ok === false && String(data.error || '').includes('알 수 없는 액션')) {
+              lastServerErrData = data;
+            } else {
+              return finalizeSuccess(data);
+            }
+          } else {
+            if (data && data.ok === false && window.isQuotaOrTimeoutErr && window.isQuotaOrTimeoutErr(data.error)) {
+              const fb = await fallbackToLocal(data.error);
+              if (fb) return fb;
+            }
+            return finalizeSuccess(data);
           }
-          return finalizeSuccess(data);
         } catch (err) {
           try {
-            const data = await requestEndpoint('/api', 5000);
+            const data = await requestEndpoint('/api', forceServer ? 8000 : 5000);
             activeBackendTier = 'pdp-local';
-            return finalizeSuccess(data);
+            directFallbackUntil = 0;
+            if (isAdminServerAction && data && data.ok === false && String(data.error || '').includes('알 수 없는 액션')) {
+              lastServerErrData = data;
+            } else {
+              return finalizeSuccess(data);
+            }
           } catch (err2) {
             console.warn('[API] Local /api/pdp bypassed:', err.message);
           }
         }
       }
 
-      // Tier 2: Cloud Dedicated Server DB Engine (Shared Origin / Dev Origin)
-      if (activeBackendTier !== 'direct') {
-        for (const remoteUrl of [`${SHARED_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`, `${DEV_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`]) {
+      // Tier 2: Cloud Dedicated Server DB Engine (Dev Origin first for latest routes, then Shared Origin)
+      if (canTryServer) {
+        const remoteUrls = isAdminServerAction
+          ? [`${DEV_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`, `${SHARED_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`]
+          : [`${SHARED_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`, `${DEV_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`];
+        for (const remoteUrl of remoteUrls) {
           try {
-            const data = await requestEndpoint(remoteUrl, 5500);
+            const data = await requestEndpoint(remoteUrl, forceServer ? 8500 : 5500);
             activeBackendTier = 'pdp-cloud';
+            directFallbackUntil = 0;
+            if (isAdminServerAction) {
+              if (data && data.ok === false && String(data.error || '').includes('알 수 없는 액션')) {
+                lastServerErrData = data;
+                continue;
+              }
+              return finalizeSuccess(data);
+            }
             if (data && data.ok === false && window.isQuotaOrTimeoutErr && window.isQuotaOrTimeoutErr(data.error)) {
               const fb = await fallbackToLocal(data.error);
               if (fb) return fb;
@@ -3354,8 +3395,17 @@ async function api(payload, silent){
         }
       }
 
-      // Tier 3: Direct Client Firestore Mode (Emergency Fallback Only)
+      // 관리자 전용 서버 액션은 클라이언트(Firestore) 폴백으로 절대 넘기지 않음
+      if (isAdminServerAction) {
+        return lastServerErrData || {
+          ok: false,
+          error: '관리자 전용 서버(/api/pdp)에 연결할 수 없습니다. 잠시 후 다시 시도하거나 새로고침(Ctrl+Shift+R)해주세요.'
+        };
+      }
+
+      // Tier 3: Direct Client Firestore Mode (일시적 폴백 — 15초 후 서버 재시도 허용)
       activeBackendTier = 'direct';
+      directFallbackUntil = Date.now() + 15000;
 
       // 서킷 브레이커가 이미 열려 있으면 대기 없이 즉시 로컬 캐시 폴백 반환
       if (window.fcQuotaBreaker && window.fcQuotaBreaker.isOpen()) {
@@ -5959,10 +6009,7 @@ async function deleteMatchEvaluation(matchId) {
 }
 
 /* ---------- 🧭 상단 가로 메뉴 · 세션 · 기수 · 졸업 · ADMIN 관리 상태 ---------- */
-let currentSessionToken = '';
-let adminReturnState = null;
-let pendingAdminRetry = null;
-let activeCoachTab = 'dashboard';
+// currentSessionToken, adminReturnState, pendingAdminRetry, activeCoachTab 은 상단(api() 위)에 선언됨
 let coachUsersListCache = [];
 let archiveYearFilter = 'all';
 let archiveSearchText = '';
@@ -6257,6 +6304,8 @@ async function submitAdminReauth() {
     const fn = pendingAdminRetry;
     pendingAdminRetry = null;
     if (typeof fn === 'function') await fn();
+  } else if (res && res.ok && !res.sessionToken) {
+    if (errEl) errEl.innerText = '서버 세션 발급에 실패했습니다. 잠시 후 다시 시도하거나 새로고침(Ctrl+Shift+R)해주세요.';
   } else {
     if (errEl) errEl.innerText = res?.error || '비밀번호가 일치하지 않습니다.';
   }
