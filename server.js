@@ -384,7 +384,7 @@ app.use('/api', (req, res, next) => {
     res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-PDP-Session');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
@@ -411,7 +411,7 @@ function getServerUpdateManifest() {
       updates = Function('"use strict"; return (' + match[1] + ');')();
     }
     const latestUpdate = Array.isArray(updates) && updates.length > 0 ? updates[0] : {
-      id: 'v2.0.0',
+      id: 'v2.1.0',
       date: formatDateKST(new Date()),
       changes: ['최신 시스템 업데이트 적용']
     };
@@ -425,9 +425,9 @@ function getServerUpdateManifest() {
     return cachedManifest;
   } catch (e) {
     return {
-      appVersion: 'v2.0.0',
+      appVersion: 'v2.1.0',
       buildTime: Date.now(),
-      latestUpdate: { id: 'v2.0.0', date: formatDateKST(new Date()), changes: ['최신 시스템 업데이트 적용'] },
+      latestUpdate: { id: 'v2.1.0', date: formatDateKST(new Date()), changes: ['최신 시스템 업데이트 적용'] },
       updates: []
     };
   }
@@ -614,7 +614,7 @@ app.get('/api/drive-img/:id', async (req, res) => {
 });
 
 // ============================================================================
-// 🔐 Server-side In-Memory Session Token Store (Authorization: Bearer)
+// 🔐 Server-side In-Memory Session Token Store (X-PDP-Session / Bearer)
 // ============================================================================
 const activeSessions = new Map();
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -640,7 +640,9 @@ function issueSessionToken(user) {
   return token;
 }
 
-function extractBearerToken(req) {
+function extractSessionToken(req) {
+  const customHeader = String(req.headers?.['x-pdp-session'] || '').trim();
+  if (customHeader) return customHeader;
   const authHeader = String(req.headers?.authorization || '');
   if (authHeader.startsWith('Bearer ')) {
     return authHeader.slice(7).trim();
@@ -649,7 +651,7 @@ function extractBearerToken(req) {
 }
 
 function getAuthenticatedSession(req) {
-  const token = extractBearerToken(req);
+  const token = extractSessionToken(req);
   if (!token) return null;
   const info = activeSessions.get(token);
   if (!info) return null;
@@ -665,7 +667,8 @@ function getAuthenticatedSession(req) {
 function requireAdminSession(req, res) {
   const session = getAuthenticatedSession(req);
   if (!session || session.user.isAdmin !== true) {
-    res.status(401).json({
+    // Return JSON 200 with AUTH_REQUIRED code so Cloud Run / upstream proxies never strip 401 bodies
+    res.json({
       ok: false,
       code: 'AUTH_REQUIRED',
       error: '관리자 인증이 필요합니다. 관리자 비밀번호를 다시 확인해주세요.'
@@ -850,7 +853,7 @@ async function handleApiRequest(req, res) {
 
       // 2-1. 로그아웃 (서버 세션 토큰 폐기)
       case 'logout': {
-        const token = extractBearerToken(req);
+        const token = extractSessionToken(req);
         if (token) activeSessions.delete(token);
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
