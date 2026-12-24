@@ -70,8 +70,8 @@ body { margin:0; font-family:'Apple SD Gothic Neo', sans-serif; background:var(-
 .sidebar select, .sidebar input, .sidebar textarea { width:100%; padding:9px 10px; margin-bottom:10px; border:1px solid #ddd; border-radius:5px; font-size:12.5px; }
 .sidebar input[type="date"] { min-height: 40px; }
 
-.mode-toggle { display:flex; gap:6px; margin-bottom:14px; }
-.mode-toggle button { flex:1; padding:9px 4px; border:1px solid #cbd5e1; background:#f8fafc; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; transition: all 0.2s;}
+.mode-toggle { display:grid; grid-template-columns: repeat(2, 1fr); gap:6px; margin-bottom:14px; }
+.mode-toggle button { flex:1; padding:9px 6px; border:1px solid #cbd5e1; background:#f8fafc; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer; transition: all 0.2s; white-space:nowrap; }
 .mode-toggle button.active { background:var(--red); color:white; border-color:var(--red); }
 .list-item { padding:8px 10px; border:1px solid #e2e8f0; border-radius:5px; margin-bottom:6px; font-size:11.5px; display:flex; justify-content:space-between; align-items:center; transition: background 0.2s; cursor: pointer; }
 .list-item:hover { background:#f8fafc; }
@@ -981,6 +981,142 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
   #coachPlayerBar #playerSelect { flex: 1; min-width: 0; }
   .admin-modal-body { padding: 14px; }
 }
+
+/* AI 종합 평가 · 방향성 · 목표 설정 워크스페이스 */
+.ai-eval-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid #e2e8f0;
+}
+.ai-eval-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ai-eval-controls select {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f172a;
+  background: #ffffff;
+}
+.ai-split-grid {
+  display: grid;
+  grid-template-columns: minmax(290px, 360px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.ai-panel {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 16px 18px;
+}
+.ai-panel-title {
+  margin: 0 0 12px 0;
+  font-size: 14px;
+  font-weight: 900;
+  color: #0f172a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #e2e8f0;
+}
+.ai-metric-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ai-metric-table th {
+  text-align: left;
+  font-size: 11px;
+  color: #64748b;
+  font-weight: 700;
+  padding: 6px 4px;
+  border-bottom: 1px solid #e2e8f0;
+}
+.ai-metric-table td {
+  padding: 8px 4px;
+  border-bottom: 1px solid #f1f5f9;
+  color: #0f172a;
+}
+.ai-metric-table td.num, .ai-metric-table th.num {
+  text-align: right;
+}
+.ai-form-group {
+  margin-bottom: 14px;
+}
+.ai-form-group label {
+  display: block;
+  font-size: 12px;
+  font-weight: 800;
+  color: #334155;
+  margin-bottom: 5px;
+}
+.ai-form-group textarea, .ai-form-group input, .ai-form-group select {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 13px;
+  font-family: inherit;
+  line-height: 1.55;
+  color: #0f172a;
+  background: #ffffff;
+}
+.ai-form-group textarea:focus, .ai-form-group input:focus, .ai-form-group select:focus {
+  outline: none;
+  border-color: var(--red);
+}
+.ai-week-row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 7px;
+}
+.ai-week-row span {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #475569;
+  line-height: 1.3;
+}
+.ai-history-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.ai-history-row:hover { background: #f8fafc; }
+.ai-history-row.active { background: #fef2f2; }
+.ai-goal-banner-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-top: 4px solid var(--red);
+  border-radius: 8px;
+  padding: 14px 18px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+@media (max-width: 960px) {
+  .ai-split-grid { grid-template-columns: 1fr; }
+  .ai-week-row { grid-template-columns: 1fr; gap: 3px; }
+}
 </style>
 </head>
 <body>
@@ -1137,16 +1273,20 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
             <button id="topModeCycle" onclick="switchMode('cycle')">주기화 목록</button>
             <button id="topModeMatch" onclick="switchMode('match')">경기 평가</button>
             <button id="topModeDiary" onclick="switchMode('diary')">포토 일지</button>
+            <button id="topModeAiReport" onclick="switchMode('aiReport')">AI 종합 평가</button>
             <button class="close-player" onclick="clearSelectedPlayerToDashboard()" title="전체 대시보드로 돌아가기"><i class="fa fa-xmark"></i></button>
           </div>
         </div>
       </div>
+
+      <div id="playerPublishedGoalBanner" style="display:none; max-width:1050px; margin:0 auto 14px;"></div>
 
       <div id="dashboardWrapper" style="display:none;"><div id="dashboardCard" class="card" style="border-top:10px solid var(--red);"></div></div>
       <div id="byTypeWrapper" style="display:none;"><div id="byTypeCard" class="card" style="border-top:10px solid var(--gold);"></div></div>
       <div id="analyticsWrapper" style="display:none;"><div id="analyticsCard" class="card" style="border-top:10px solid var(--black);"></div></div>
       <div id="archiveWrapper" style="display:none;"><div id="archiveCard" class="card" style="border-top:10px solid #475569;"></div></div>
       <div id="accountMgmtWrapper" style="display:none;"><div id="accountMgmtCard" class="card" style="border-top:10px solid var(--black);"></div></div>
+      <div id="aiReportWrapper" style="display:none;"><div id="aiReportCard" class="card" style="border-top:10px solid var(--red); max-width:1180px;"></div></div>
       <div id="journalWrapper" style="display:none;">
         <div class="actions-row" id="journalActionsRow"></div>
         <div id="journalCard"></div>
@@ -1519,9 +1659,9 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
     <div style="margin-bottom:12px;">
       <label style="font-size:11.5px; font-weight:bold; color:#475569; display:block; margin-bottom:4px;">일지 유형 (주기화 선택)</label>
       <select id="editEntryType" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:white;">
-        <option value="pass">⚽ 패스 주기화</option>
-        <option value="touch">🎯 터치 주기화</option>
-        <option value="dribble">⚡ 드리블 주기화</option>
+        <option value="pass">패스 주기화</option>
+        <option value="touch">터치 주기화</option>
+        <option value="dribble">드리블 주기화</option>
       </select>
     </div>
 
@@ -1537,7 +1677,7 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
 
     <!-- Quick pick from existing team cycles -->
     <div style="margin-bottom:18px;">
-      <label style="font-size:11px; color:#64748b; display:block; margin-bottom:4px;">⚡ 기존 등록된 팀 바퀴에서 선택하여 맞추기 (하나로 묶기)</label>
+      <label style="font-size:11px; color:#64748b; display:block; margin-bottom:4px;">기존 등록된 팀 바퀴에서 선택하여 맞추기 (하나로 묶기)</label>
       <select id="editEntryQuickPick" onchange="onEditEntryQuickPick(this.value)" style="width:100%; padding:6px 10px; border:1px dashed #94a3b8; border-radius:6px; font-size:12px; background:#f8fafc; color:#334155;">
         <option value="">-- 기존 팀 바퀴 선택 시 날짜/이름 자동 입력 --</option>
       </select>
@@ -1568,9 +1708,9 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
 
     <!-- Cycle Type Selector Tabs -->
     <div style="display:flex; gap:6px; margin-bottom:16px; background:#f1f5f9; padding:4px; border-radius:8px;">
-      <button id="mergeTabPass" onclick="switchMergeManagerType('pass')" style="flex:1; border:none; padding:7px 10px; border-radius:6px; font-size:12.5px; font-weight:800; cursor:pointer; background:white; color:#0f172a; box-shadow:0 1px 3px rgba(0,0,0,0.1);">⚽ 패스 주기화</button>
-      <button id="mergeTabTouch" onclick="switchMergeManagerType('touch')" style="flex:1; border:none; padding:7px 10px; border-radius:6px; font-size:12.5px; font-weight:800; cursor:pointer; background:transparent; color:#64748b;">🎯 터치 주기화</button>
-      <button id="mergeTabDribble" onclick="switchMergeManagerType('dribble')" style="flex:1; border:none; padding:7px 10px; border-radius:6px; font-size:12.5px; font-weight:800; cursor:pointer; background:transparent; color:#64748b;">⚡ 드리블 주기화</button>
+      <button id="mergeTabPass" onclick="switchMergeManagerType('pass')" style="flex:1; border:none; padding:7px 10px; border-radius:6px; font-size:12.5px; font-weight:800; cursor:pointer; background:white; color:#0f172a; box-shadow:0 1px 3px rgba(0,0,0,0.1);">패스 주기화</button>
+      <button id="mergeTabTouch" onclick="switchMergeManagerType('touch')" style="flex:1; border:none; padding:7px 10px; border-radius:6px; font-size:12.5px; font-weight:800; cursor:pointer; background:transparent; color:#64748b;">터치 주기화</button>
+      <button id="mergeTabDribble" onclick="switchMergeManagerType('dribble')" style="flex:1; border:none; padding:7px 10px; border-radius:6px; font-size:12.5px; font-weight:800; cursor:pointer; background:transparent; color:#64748b;">드리블 주기화</button>
     </div>
 
     <div id="cycleMergeModalBody">
@@ -1579,12 +1719,12 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
   </div>
 </div>
 
-<!-- ⚽ 3. 경기 평가 일괄 수정 및 하나로 묶기 모달 -->
+<!-- 3. 경기 평가 일괄 수정 및 하나로 묶기 모달 -->
 <div id="matchGroupEditModalOverlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.6); z-index:10001; align-items:center; justify-content:center; backdrop-filter:blur(3px);">
   <div style="background:white; border-radius:16px; width:92%; max-width:480px; box-shadow:0 20px 45px rgba(0,0,0,0.28); padding:22px 24px; position:relative; box-sizing:border-box;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
       <h3 style="margin:0; font-size:17px; font-weight:900; color:#0f172a; display:flex; align-items:center; gap:8px;">
-        <span style="color:#E30613;">⚽</span> <span>경기 정보 수정 및 하나로 묶기</span>
+        <span>경기 정보 수정 및 하나로 묶기</span>
       </h3>
       <button onclick="closeEditMatchGroupModal()" style="border:none; background:none; font-size:20px; color:#94a3b8; cursor:pointer;">&times;</button>
     </div>
@@ -1616,6 +1756,8 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
     </div>
   </div>
 </div>
+
+<div id="pdfReportContainer"></div>
 
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
@@ -1881,6 +2023,17 @@ function migrateLocalStoreUserId(store, oldId, newId, updatedUserObj) {
   });
   if (reportsChanged) store.save('bugReports');
 
+  let aiChanged = false;
+  if (store.mem.aiEvaluations) {
+    Object.values(store.mem.aiEvaluations).forEach(ev => {
+      if (!ev || ev.playerId !== oldId) return;
+      ev.playerId = finalId;
+      if (finalName) ev.playerName = finalName;
+      aiChanged = true;
+    });
+    if (aiChanged) store.save('aiEvaluations');
+  }
+
   return user;
 }
 
@@ -1904,11 +2057,12 @@ async function migrateClientUserInFirestore(oldId, newId, userData) {
   }
 
   if (finalId !== oldId || finalName) {
-    const [eSnap, dSnap, mSnap, rSnap] = await Promise.all([
+    const [eSnap, dSnap, mSnap, rSnap, aSnap] = await Promise.all([
       fsClientOp(getDocs(query(collection(db, 'entries'), where('playerId', '==', oldId))), 4500),
       fsClientOp(getDocs(query(collection(db, 'diaries'), where('playerId', '==', oldId))), 4500),
       fsClientOp(getDocs(query(collection(db, 'matchEvaluations'), where('playerId', '==', oldId))), 4500),
-      fsClientOp(getDocs(query(collection(db, 'bugReports'), where('userId', '==', oldId))), 4500)
+      fsClientOp(getDocs(query(collection(db, 'bugReports'), where('userId', '==', oldId))), 4500),
+      fsClientOp(getDocs(query(collection(db, 'aiEvaluations'), where('playerId', '==', oldId))), 4500)
     ]);
 
     const writeOps = [];
@@ -1924,6 +2078,9 @@ async function migrateClientUserInFirestore(oldId, newId, userData) {
     rSnap.forEach(docSnap => {
       writeOps.push(fsClientOp(updateDoc(docSnap.ref, { userId: finalId, userName: finalName }), 4500));
     });
+    aSnap.forEach(docSnap => {
+      writeOps.push(fsClientOp(updateDoc(docSnap.ref, { playerId: finalId, playerName: finalName }), 4500));
+    });
     if (writeOps.length > 0) {
       await Promise.all(writeOps);
     }
@@ -1938,7 +2095,8 @@ const LS_KEYS = {
   entries: 'tj_cache_entries_v1',
   diaries: 'tj_cache_diaries_v1',
   matches: 'tj_cache_matches_v1',
-  bugReports: 'tj_cache_bugreports_v1'
+  bugReports: 'tj_cache_bugreports_v1',
+  aiEvaluations: 'tj_cache_aievals_v1'
 };
 
 function safeReadLS(key, fallback = {}) {
@@ -1979,6 +2137,7 @@ window.fcLocalStore = {
     diaries: safeReadLS(LS_KEYS.diaries, {}),
     matches: safeReadLS(LS_KEYS.matches, {}),
     bugReports: safeReadLS(LS_KEYS.bugReports, {}),
+    aiEvaluations: safeReadLS(LS_KEYS.aiEvaluations, {}),
     gasSeeded: false
   },
   save(col) {
@@ -2060,6 +2219,22 @@ window.fcLocalStore = {
           if (r && r.id) this.mem.bugReports[r.id] = r;
         });
         this.save('bugReports');
+      }
+      if (Array.isArray(res.aiEvaluations)) {
+        res.aiEvaluations.forEach(ev => {
+          if (ev && ev.evalId) this.mem.aiEvaluations[ev.evalId] = ev;
+        });
+        this.save('aiEvaluations');
+      }
+      if (Array.isArray(res.evaluations)) {
+        res.evaluations.forEach(ev => {
+          if (ev && ev.evalId) this.mem.aiEvaluations[ev.evalId] = ev;
+        });
+        this.save('aiEvaluations');
+      }
+      if (res.evaluation && res.evaluation.evalId) {
+        this.mem.aiEvaluations[res.evaluation.evalId] = res.evaluation;
+        this.save('aiEvaluations');
       }
     } catch (e) {
       console.warn('[fcLocalStore.syncFromResponse]', e);
@@ -2407,9 +2582,13 @@ window.fcLocalStore = {
           Object.keys(this.mem.matches).forEach(k => {
             if (this.mem.matches[k]?.playerId === targetId) delete this.mem.matches[k];
           });
+          Object.keys(this.mem.aiEvaluations).forEach(k => {
+            if (this.mem.aiEvaluations[k]?.playerId === targetId) delete this.mem.aiEvaluations[k];
+          });
           this.save('entries');
           this.save('diaries');
           this.save('matches');
+          this.save('aiEvaluations');
         }
         return { ok: true, _fromCache: true };
       }
@@ -2775,7 +2954,10 @@ window.fcLocalStore = {
         const entries = Object.values(this.mem.entries);
         const matches = Object.values(this.mem.matches).sort((a, b) => new Date(b.matchDate || b.createdAt || 0) - new Date(a.matchDate || a.createdAt || 0));
         const diaries = Object.values(this.mem.diaries);
-        return { ok: true, users, entries, matches, diaries, _fromCache: true };
+        const aiEvaluations = Object.values(this.mem.aiEvaluations || {})
+          .filter(ev => ev && ev.evalId)
+          .sort((a, b) => new Date(b.updatedAt || b.publishedAt || b.generatedAt || 0) - new Date(a.updatedAt || a.publishedAt || a.generatedAt || 0));
+        return { ok: true, users, entries, matches, diaries, aiEvaluations, _fromCache: true };
       }
 
       case 'uploadFile': {
@@ -2835,6 +3017,58 @@ window.fcLocalStore = {
         if (!reportId) return { ok: false, error: '제보 ID가 필요합니다.' };
         delete this.mem.bugReports[reportId];
         this.save('bugReports');
+        return { ok: true, _fromCache: true };
+      }
+
+      case 'aiGeneratePlayerPlan': {
+        return { ok: false, error: 'AI 분석 서버에 연결할 수 없습니다. 잠시 후 다시 시도하거나 [직접 수동 작성]으로 평가와 목표를 작성해주세요.' };
+      }
+
+      case 'listAiEvaluations': {
+        const { playerId, requesterId, requesterRole } = payload;
+        const isCoach = requesterRole === 'coach';
+        const isPlayer = !isCoach;
+        const effectivePlayerId = isPlayer ? String(requesterId || playerId || '').trim() : String(playerId || '').trim();
+        const evaluations = (isPlayer && !effectivePlayerId)
+          ? []
+          : Object.values(this.mem.aiEvaluations || {})
+              .filter(ev => {
+                if (!ev || !ev.evalId) return false;
+                if (effectivePlayerId && ev.playerId !== effectivePlayerId) return false;
+                if (isPlayer && ev.status !== 'published') return false;
+                if (payload.status && ev.status !== payload.status) return false;
+                return true;
+              })
+              .sort((a, b) => new Date(b.updatedAt || b.publishedAt || b.generatedAt || 0) - new Date(a.updatedAt || a.publishedAt || a.generatedAt || 0));
+        return { ok: true, evaluations, _fromCache: true };
+      }
+
+      case 'saveAiEvaluation': {
+        const ev = payload.evaluation;
+        if (!ev || !ev.playerId) return { ok: false, error: '저장할 평가 대상 선수 정보가 없습니다.' };
+        const nowIso = new Date().toISOString();
+        const evalId = ev.evalId || `aieval_${ev.playerId}_${Date.now()}`;
+        const existing = (this.mem.aiEvaluations || {})[evalId] || {};
+        const nextStatus = ev.status === 'published' ? 'published' : 'draft';
+        const record = {
+          ...existing,
+          ...ev,
+          evalId,
+          status: nextStatus,
+          publishedAt: nextStatus === 'published' ? (existing.publishedAt || nowIso) : '',
+          updatedAt: nowIso,
+          generatedAt: existing.generatedAt || ev.generatedAt || nowIso
+        };
+        this.mem.aiEvaluations[evalId] = record;
+        this.save('aiEvaluations');
+        return { ok: true, evaluation: record, _fromCache: true };
+      }
+
+      case 'deleteAiEvaluation': {
+        const { evalId } = payload;
+        if (!evalId) return { ok: false, error: '삭제할 평가 ID가 필요합니다.' };
+        delete this.mem.aiEvaluations[evalId];
+        this.save('aiEvaluations');
         return { ok: true, _fromCache: true };
       }
 
@@ -3169,6 +3403,10 @@ window.runClientApi = async function(payload) {
           const mq = query(collection(db, 'matchEvaluations'), where('playerId', '==', targetId));
           const mSnap = await fsClientOp(getDocs(mq));
           await Promise.all(mSnap.docs.map(d => fsClientOp(deleteDoc(d.ref))));
+
+          const aq = query(collection(db, 'aiEvaluations'), where('playerId', '==', targetId));
+          const aSnap = await fsClientOp(getDocs(aq));
+          await Promise.all(aSnap.docs.map(d => fsClientOp(deleteDoc(d.ref))));
         }
         await window.fcLocalStore.handle(payload);
         return { ok: true };
@@ -3586,12 +3824,13 @@ window.runClientApi = async function(payload) {
         const hasCachedDiaries = Object.keys(window.fcLocalStore.mem.diaries || {}).length > 0;
         const tasks = [
           fsClientOp(getDocs(collection(db, 'users')), 2600),
-          fsClientOp(getDocs(collection(db, 'entries')), 2600)
+          fsClientOp(getDocs(collection(db, 'entries')), 2600),
+          fsClientOp(getDocs(collection(db, 'aiEvaluations')), 2600)
         ];
         if (!hasCachedDiaries) {
           tasks.push(fsClientOp(getDocs(collection(db, 'diaries')), 3000));
         }
-        const [usersSettled, entriesSettled, diariesSettled] = await Promise.allSettled(tasks);
+        const [usersSettled, entriesSettled, aiSettled, diariesSettled] = await Promise.allSettled(tasks);
 
         let users = Object.values(window.fcLocalStore.mem.users || {}).map(sanitizeClientUser);
         if (usersSettled && usersSettled.status === 'fulfilled') {
@@ -3615,6 +3854,18 @@ window.runClientApi = async function(payload) {
           });
         }
 
+        let aiEvaluations = Object.values(window.fcLocalStore.mem.aiEvaluations || {});
+        if (aiSettled && aiSettled.status === 'fulfilled') {
+          aiEvaluations = [];
+          aiSettled.value.forEach(d => {
+            const item = d.data();
+            if (item && (item.evalId || d.id)) {
+              aiEvaluations.push({ ...item, evalId: item.evalId || d.id });
+            }
+          });
+          aiEvaluations.sort((a, b) => new Date(b.updatedAt || b.publishedAt || b.generatedAt || 0) - new Date(a.updatedAt || a.publishedAt || a.generatedAt || 0));
+        }
+
         let diaries = Object.values(window.fcLocalStore.mem.diaries || {});
         if (diariesSettled && diariesSettled.status === 'fulfilled') {
           diaries = [];
@@ -3625,7 +3876,7 @@ window.runClientApi = async function(payload) {
           });
         }
 
-        result = { ok: true, users, entries, matches, diaries };
+        result = { ok: true, users, entries, matches, diaries, aiEvaluations };
         window.fcLocalStore.syncFromResponse(payload, result);
         return result;
       }
@@ -3761,6 +4012,68 @@ window.runClientApi = async function(payload) {
         const { reportId } = payload;
         if (!reportId) return { ok: false, error: '제보 ID가 필요합니다.' };
         await fsClientOp(deleteDoc(doc(db, 'bugReports', reportId)));
+        await window.fcLocalStore.handle(payload);
+        return { ok: true };
+      }
+
+      case 'aiGeneratePlayerPlan': {
+        return { ok: false, error: 'AI 자동 분석은 서버 API(/api/pdp) 연결이 필요합니다. 연결이 원활하지 않을 경우 [직접 수동 작성]으로 작성해주세요.' };
+      }
+
+      case 'listAiEvaluations': {
+        const { playerId, requesterId, requesterRole } = payload;
+        const isCoach = requesterRole === 'coach';
+        const isPlayer = !isCoach;
+        const effectivePlayerId = isPlayer ? String(requesterId || playerId || '').trim() : String(playerId || '').trim();
+        if (isPlayer && !effectivePlayerId) {
+          return { ok: true, evaluations: [] };
+        }
+        const q = effectivePlayerId
+          ? query(collection(db, 'aiEvaluations'), where('playerId', '==', effectivePlayerId))
+          : collection(db, 'aiEvaluations');
+        const snap = await fsClientOp(getDocs(q));
+        const evaluations = [];
+        snap.forEach(d => {
+          const item = d.data();
+          if (!item) return;
+          const eid = item.evalId || d.id;
+          if (effectivePlayerId && item.playerId !== effectivePlayerId) return;
+          if (isPlayer && item.status !== 'published') return;
+          if (payload.status && item.status !== payload.status) return;
+          evaluations.push({ ...item, evalId: eid });
+        });
+        evaluations.sort((a, b) => new Date(b.updatedAt || b.publishedAt || b.generatedAt || 0) - new Date(a.updatedAt || a.publishedAt || a.generatedAt || 0));
+        result = { ok: true, evaluations };
+        window.fcLocalStore.syncFromResponse(payload, result);
+        return result;
+      }
+
+      case 'saveAiEvaluation': {
+        const ev = payload.evaluation;
+        if (!ev || !ev.playerId) return { ok: false, error: '저장할 평가 대상 선수 정보가 없습니다.' };
+        const nowIso = new Date().toISOString();
+        const evalId = ev.evalId || `aieval_${ev.playerId}_${Date.now()}`;
+        const existing = (window.fcLocalStore.mem.aiEvaluations || {})[evalId] || {};
+        const nextStatus = ev.status === 'published' ? 'published' : 'draft';
+        const record = {
+          ...existing,
+          ...ev,
+          evalId,
+          status: nextStatus,
+          publishedAt: nextStatus === 'published' ? (existing.publishedAt || nowIso) : '',
+          updatedAt: nowIso,
+          generatedAt: existing.generatedAt || ev.generatedAt || nowIso
+        };
+        await fsClientOp(setDoc(doc(db, 'aiEvaluations', evalId), record, { merge: true }));
+        window.fcLocalStore.mem.aiEvaluations[evalId] = record;
+        window.fcLocalStore.save('aiEvaluations');
+        return { ok: true, evaluation: record };
+      }
+
+      case 'deleteAiEvaluation': {
+        const { evalId } = payload;
+        if (!evalId) return { ok: false, error: '삭제할 평가 ID가 필요합니다.' };
+        await fsClientOp(deleteDoc(doc(db, 'aiEvaluations', evalId)));
         await window.fcLocalStore.handle(payload);
         return { ok: true };
       }
@@ -4075,7 +4388,7 @@ function uiToast(msg, type='success') {
   if (!el) { el = document.createElement('div'); el.id='uiToast'; document.body.appendChild(el); }
   const icon = type==='success' ? 'fa-check-circle' : 'fa-info-circle';
   const bg = type==='success' ? '#16a34a' : '#334155';
-  el.innerHTML = `<i class="fa ${icon}"></i> ${msg}`;
+  el.innerHTML = `<i class="fa ${icon}"></i> ${esc(msg)}`;
   el.style.background = bg;
   el.className = 'show';
   clearTimeout(el._t); el._t = setTimeout(()=> el.className='', 2500);
@@ -4152,14 +4465,15 @@ function backendUrl(){
 
 const READ_ONLY_ACTIONS = new Set([
   'getAllData', 'listUsers', 'listEntries', 'getEntry',
-  'listDiary', 'listMatchEvaluations', 'listBugReports', 'findId'
+  'listDiary', 'listMatchEvaluations', 'listBugReports', 'listAiEvaluations', 'findId'
 ]);
 const WRITE_ACTIONS = new Set([
   'register', 'resetPw', 'updateSelfCredentials', 'setRoleAndApprove', 'setPermission', 'updateUserPhoto',
   'deleteUser', 'saveEntry', 'deleteEntry', 'updateEntryMeta', 'batchUpdateEntryMeta',
   'saveDiary', 'updateDiaryMemo', 'deleteDiary', 'saveMatchEvaluation',
   'deleteMatchEvaluation', 'batchUpdateMatchMeta', 'uploadFile',
-  'submitBugReport', 'replyBugReport', 'deleteBugReport', 'migrateFromSheet'
+  'submitBugReport', 'replyBugReport', 'deleteBugReport', 'migrateFromSheet',
+  'aiGeneratePlayerPlan', 'saveAiEvaluation', 'deleteAiEvaluation'
 ]);
 const SERVER_ONLY_ADMIN_ACTIONS = new Set([
   'adminListCredentials', 'adminGetUser', 'adminUpdateUser', 'adminImpersonate', 'adminResetPw',
@@ -4168,7 +4482,7 @@ const SERVER_ONLY_ADMIN_ACTIONS = new Set([
 ]);
 const SERVER_REQUIRED_ACTIONS = new Set([
   ...SERVER_ONLY_ADMIN_ACTIONS,
-  'updateSelfCredentials', 'updateUserPhoto', 'resetPw'
+  'updateSelfCredentials', 'updateUserPhoto', 'resetPw', 'aiGeneratePlayerPlan'
 ]);
 const inFlightReadRequests = new Map();
 const clientReadCache = new Map();
@@ -4795,7 +5109,7 @@ function showPendingScreen(){
         <i class="fa fa-hourglass-half" style="font-size:28px; margin-bottom:10px; display:block;"></i>
         최고 관리자가 아직 승인하지 않았어요.<br>관리자에게 가입 승인을 요청해주세요.
         <br><br>
-        <button class="btn btn-red" style="margin: 20px auto 10px; width:auto; padding:10px 20px;" onclick="checkApprovalStatus()">🔄 승인 상태 새로고침</button>
+        <button class="btn btn-red" style="margin: 20px auto 10px; width:auto; padding:10px 20px;" onclick="checkApprovalStatus()"><i class="fa fa-rotate"></i> 승인 상태 새로고침</button>
         <button class="btn btn-outline" style="margin: 0 auto; width:auto; padding:10px 20px;" onclick="logout()">로그아웃</button>
       </div>`;
     pendingEl.style.display = 'block';
@@ -4803,7 +5117,7 @@ function showPendingScreen(){
 }
 
 function hidePanels(){
-  ['journalWrapper','dashboardWrapper','byTypeWrapper','analyticsWrapper','archiveWrapper','accountMgmtWrapper','matchWrapper','diaryViewWrapper','bugReportsWrapper','pendingWrapper','emptyMsg'].forEach(id => {
+  ['journalWrapper','dashboardWrapper','byTypeWrapper','analyticsWrapper','archiveWrapper','accountMgmtWrapper','aiReportWrapper','matchWrapper','diaryViewWrapper','bugReportsWrapper','pendingWrapper','emptyMsg','playerPublishedGoalBanner'].forEach(id => {
     const el = document.getElementById(id);
     if(el) el.style.display = 'none';
   });
@@ -4839,9 +5153,10 @@ function renderPlayerSidebar(){
       </div>
       
       <div class="mode-toggle" style="margin-top: 16px; margin-bottom: 0;">
-        <button id="modeCycle" onclick="switchMode('cycle')">📋 주기화</button>
-        <button id="modeMatch" onclick="switchMode('match')">⚽ 경기 평가</button>
-        <button id="modeDiary" onclick="switchMode('diary')">📷 일지</button>
+        <button id="modeCycle" onclick="switchMode('cycle')">주기화</button>
+        <button id="modeMatch" onclick="switchMode('match')">경기 평가</button>
+        <button id="modeDiary" onclick="switchMode('diary')">일지</button>
+        <button id="modeAiReport" onclick="switchMode('aiReport')">AI 목표</button>
       </div>
     </div>
     <div id="sidebarBody"></div>`;
@@ -4867,8 +5182,8 @@ function syncCoachPlayerContext(mode, playerId, playerName) {
     setCoachFullWidthMode(false);
   }
 
-  const activeMode = mode || sidebarMode || 'cycle';
-  ['Cycle', 'Match', 'Diary'].forEach(suffix => {
+  const activeMode = (mode || sidebarMode || 'cycle').toLowerCase();
+  ['Cycle', 'Match', 'Diary', 'AiReport'].forEach(suffix => {
     const key = suffix.toLowerCase();
     const sideBtn = document.getElementById('mode' + suffix);
     const topBtn = document.getElementById('topMode' + suffix);
@@ -4894,6 +5209,8 @@ async function switchMode(mode){
   } else if (mode === 'diary') {
     showEmpty();
     currentUser.role === 'player' ? renderDiaryBody() : renderCoachDiaryBody(); 
+  } else if (mode === 'aiReport') {
+    await showAiEvaluationView();
   } else {
     showEmpty();
     renderCycleBody(); 
@@ -4924,6 +5241,7 @@ function renderCycleBody(){
   }
   document.getElementById('typeSelect').value = currentType;
   loadArchive();
+  if (currentPlayerId) refreshPlayerPublishedGoalBanner(currentPlayerId);
 }
 
 async function onTypeChange(){ await flushPendingSaves(); currentType = document.getElementById('typeSelect').value; currentEntry = null; showEmpty(); loadArchive(); }
@@ -5028,6 +5346,7 @@ function toggleMobileAccordion(el, day) {
 /* ---------- 🌟 Kuatiahaipyre (Journal rendering) 🌟 ---------- */
 function renderJournal(){
   hidePanels(); document.getElementById('journalWrapper').style.display = 'block';
+  if (currentPlayerId) refreshPlayerPublishedGoalBanner(currentPlayerId);
   const isPlayer = currentUser.role === 'player', isCoach = currentUser.role === 'coach';
   const cats = JOURNAL_TYPES[currentEntry.type].categories;
 
@@ -5114,10 +5433,10 @@ function renderJournal(){
   </div>`;
 
   html += `<div class="note-box" style="background:#fff8f5; border-color:var(--red);">
-    <div style="font-size:12.5px; font-weight:900; color:var(--red); margin-bottom:6px;">✏️ 선수 의견 / 생각</div>
+    <div style="font-size:12.5px; font-weight:900; color:var(--red); margin-bottom:6px;">선수 의견 / 생각</div>
     <textarea rows="3" onkeyup="updatePlayerCommentLocal(this)" onblur="scheduleAutoSave()" ${isPlayer?'':'disabled'} placeholder="이번 바퀴 느낀 점, 다음 목표 등을 적어보세요.">${esc(currentEntry.playerComment)}</textarea></div>`;
   html += `<div class="note-box" style="background:#f8fafc; border-color:var(--gold);">
-    <div style="font-size:12.5px; font-weight:900; margin-bottom:6px;">🗣 지도자 피드백 (종합)</div>
+    <div style="font-size:12.5px; font-weight:900; margin-bottom:6px;">지도자 피드백 (종합)</div>
     <textarea rows="3" onkeyup="updateCoachFeedbackLocal(this)" onblur="scheduleAutoSave()" ${isCoach?'':'disabled'} placeholder="선수의 질문에 대한 답변과 피드백을 적어주세요.">${esc(currentEntry.coachFeedback)}</textarea></div>`;
 
   document.getElementById('journalCard').innerHTML = html;
@@ -5534,7 +5853,7 @@ async function loadCycleForDiary(diaryId, dateString, playerId) {
     else dayName = ["일","월","화","수","목","금","토"][dayIndex];
     
     const types = ['pass', 'touch', 'dribble'];
-    let html = `<h4 style="margin: 16px 0 8px; font-size: 14px; border-bottom: 2px solid var(--red); display: inline-block;">📋 관련 훈련 기록 (${dayName})</h4><div style="display:flex; flex-direction:column; gap:8px;">`;
+    let html = `<h4 style="margin: 16px 0 8px; font-size: 14px; border-bottom: 2px solid var(--red); display: inline-block;">관련 훈련 기록 (${dayName})</h4><div style="display:flex; flex-direction:column; gap:8px;">`;
     
     let foundAny = false;
     for (const t of types) {
@@ -5901,7 +6220,7 @@ async function renderMatchSidebar() {
   
   const isCoach = currentUser && currentUser.role === 'coach';
   sb.innerHTML = `
-    <h3 style="margin-top:0;">⚽ 경기 평가</h3>
+    <h3 style="margin-top:0;">경기 평가</h3>
     <button class="btn btn-red" style="margin-bottom:12px;" onclick="resetMatchForm()"><i class="fa fa-plus-circle"></i> 새 경기 평가 작성</button>
     <hr style="margin: 14px 0 10px; border:0; border-top: 1px dashed #cbd5e1;">
     <h3 id="matchSidebarTitle" style="margin-top:0;">${isCoach && currentPlayerName ? currentPlayerName + ' 경기 평가 목록' : '내 경기 평가 목록'}</h3>
@@ -5985,6 +6304,7 @@ async function showMatchEvaluation(matchId = null) {
   }
   const targetPlayerId = isCoach ? (currentPlayerId || '') : currentUser.id;
   const targetPlayerName = isCoach ? (currentPlayerName || '선수를 선택하세요') : currentUser.name;
+  if (targetPlayerId) refreshPlayerPublishedGoalBanner(targetPlayerId);
 
   const defaultPhoto = isCoach 
     ? ((playersInfo[targetPlayerId]||{}).photo || '') 
@@ -5997,7 +6317,7 @@ async function showMatchEvaluation(matchId = null) {
       <div style="border-bottom: 3px solid #E30613; padding-bottom: 12px; margin-bottom: 22px; display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
         <div>
           <h2 style="margin: 0; font-size: 20px; font-weight: 900; color: #0f172a; display:flex; align-items:center; gap:8px;">
-            <span style="color:#E30613;">⚽</span> 경기 평가
+            경기 평가
           </h2>
           <div style="font-size: 12px; color: #64748b; margin-top: 4px;">경기 후 본인의 포지션과 IDP 목표 달성도를 스스로 기록하고 지도자 피드백을 받습니다.</div>
         </div>
@@ -6188,7 +6508,7 @@ async function showMatchEvaluation(matchId = null) {
       <!-- 5. Coach Feedback -->
       <div id="matchCoachFeedbackSection" style="margin-bottom: 24px;">
         <h3 style="color: #0f172a; font-weight: 900; font-size: 15px; margin: 0 0 8px; display: flex; align-items: center; gap: 6px;">
-          <span>🗣️ 지도자 피드백</span>
+          <span>지도자 피드백</span>
           <span style="font-size: 11px; font-weight: normal; color: #64748b;">(지도자 전용 입력란)</span>
         </h3>
         <textarea id="matchCoachFeedback" rows="3" ${isCoach?'':'disabled'} style="width: 100%; border: 1px solid ${isCoach?'#f1948a':'#e2e8f0'}; border-radius: 6px; padding: 12px; font-size: 13px; font-family: inherit; background: ${isCoach?'#fffcfb':'#f8fafc'}; line-height: 1.6;" placeholder="${isCoach?'선수 경기 평가에 대한 지도자 피드백 및 개선 방향 코멘트를 입력하세요.':'지도자 피드백이 등록되면 여기에 표시됩니다.'}"></textarea>
@@ -6254,6 +6574,7 @@ function onMatchPlayerSelectChange() {
 
   renderMatchSidebarList();
   renderMatchListArea();
+  refreshPlayerPublishedGoalBanner(pid);
 
   if (pid) {
     const playerMatches = (matchEvaluationsCache || []).filter(m => m && m.playerId === pid);
@@ -6600,23 +6921,23 @@ function renderMatchListArea() {
               전체 주기화 (${totalCount})
             </button>
             <button class="btn btn-outline" style="width: auto; padding: 6px 12px; font-size: 12px; font-weight: 800; ${matchFilterCycleType==='pass' ? 'background: #E30613; color: white; border-color: #E30613;' : 'background: white; color: #b91c1c;'}" onclick="setMatchCycleFilter('pass')">
-              ⚽ 패스 (${passCount})
+              패스 (${passCount})
             </button>
             <button class="btn btn-outline" style="width: auto; padding: 6px 12px; font-size: 12px; font-weight: 800; ${matchFilterCycleType==='touch' ? 'background: #0284c7; color: white; border-color: #0284c7;' : 'background: white; color: #0369a1;'}" onclick="setMatchCycleFilter('touch')">
-              🎯 터치 (${touchCount})
+              터치 (${touchCount})
             </button>
             <button class="btn btn-outline" style="width: auto; padding: 6px 12px; font-size: 12px; font-weight: 800; ${matchFilterCycleType==='dribble' ? 'background: #d97706; color: white; border-color: #d97706;' : 'background: white; color: #b45309;'}" onclick="setMatchCycleFilter('dribble')">
-              ⚡ 드리블 (${dribbleCount})
+              드리블 (${dribbleCount})
             </button>
           </div>
 
           <!-- View mode toggle -->
           <div style="display: flex; background: #e2e8f0; padding: 3px; border-radius: 6px; gap: 4px;">
             <button onclick="setMatchViewMode('topic')" style="border: none; border-radius: 4px; padding: 5px 12px; font-size: 11.5px; font-weight: 800; cursor: pointer; transition: all 0.15s; ${matchViewMode==='topic' ? 'background: white; color: #0f172a; box-shadow: 0 1px 3px rgba(0,0,0,0.1);' : 'background: transparent; color: #64748b;'}">
-              🗂️ 주기화 주제별 묶어보기
+              주기화 주제별 묶어보기
             </button>
             <button onclick="setMatchViewMode('list')" style="border: none; border-radius: 4px; padding: 5px 12px; font-size: 11.5px; font-weight: 800; cursor: pointer; transition: all 0.15s; ${matchViewMode==='list' ? 'background: white; color: #0f172a; box-shadow: 0 1px 3px rgba(0,0,0,0.1);' : 'background: transparent; color: #64748b;'}">
-              📋 최신순 전체 표
+              최신순 전체 표
             </button>
           </div>
         </div>
@@ -6767,8 +7088,8 @@ function renderMatchListArea() {
                   <!-- Match Header -->
                   <div style="background: #eef2f6; padding: 10px 14px; border-bottom: 1px solid #cbd5e1; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                     <div style="font-weight: 900; font-size: 13.5px; color: #1e293b; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                      <span style="color: #E30613;">⚽</span>
-                      <span>${mg.matchDate} ${mg.opponent ? `vs ${mg.opponent}` : '경기'}</span>
+                      <i class="fa fa-futbol" style="color: #E30613; font-size:13px;"></i>
+                      <span>${esc(mg.matchDate)} ${mg.opponent ? `vs ${esc(mg.opponent)}` : '경기'}</span>
                       ${isCoach ? `
                         <button class="btn btn-outline" style="width:auto; padding:2px 7px; font-size:10.5px; background:white; border-color:#cbd5e1; color:#475569;" onclick="openEditMatchGroupModal(${mIdsJson}, '${escJs(mg.matchDate)}', '${escJs(mg.opponent)}', '${escJs(tKey)}')">
                           <i class="fa fa-pen"></i> 경기 정보 수정/묶기
@@ -7280,6 +7601,15 @@ async function callAdminApi(payload, retryCallback = null) {
     const idEl = document.getElementById('reauthAdminId');
     const pwEl = document.getElementById('reauthAdminPw');
     const errEl = document.getElementById('reauthErr');
+    const headEl = document.querySelector('#adminReauthModal .admin-modal-head h3');
+    const infoEl = document.querySelector('#adminReauthModal .admin-info-box');
+    const isAdminUser = currentUser && currentUser.isAdmin === true;
+    if (headEl) headEl.innerHTML = isAdminUser
+      ? '<i class="fa fa-shield-halved"></i> 관리자 본인 확인'
+      : '<i class="fa fa-shield-halved"></i> 지도자 본인 확인';
+    if (infoEl) infoEl.innerText = isAdminUser
+      ? '보안을 위해 관리자 전용 기능을 사용하기 전 비밀번호를 한 번 더 확인합니다.'
+      : '보안을 위해 지도자 AI 분석 및 평가 기능을 사용하기 전 비밀번호를 한 번 더 확인합니다.';
     if (idEl) idEl.value = currentUser ? currentUser.id : 'admin';
     if (pwEl) pwEl.value = '';
     if (errEl) errEl.innerText = '';
@@ -7300,7 +7630,7 @@ async function submitAdminReauth() {
   if (res && res.ok && res.sessionToken) {
     currentSessionToken = res.sessionToken;
     closeAdminModal('adminReauthModal');
-    uiToast('관리자 인증이 완료되었습니다.');
+    uiToast('본인 확인이 완료되었습니다.');
     const fn = pendingAdminRetry;
     pendingAdminRetry = null;
     if (typeof fn === 'function') await fn();
@@ -8165,7 +8495,10 @@ async function onPlayerChange(){
 
   const isMatchOpen = document.getElementById('matchWrapper') && document.getElementById('matchWrapper').style.display === 'block';
   const isDiaryOpen = document.getElementById('diaryViewWrapper') && document.getElementById('diaryViewWrapper').style.display === 'block';
-  const targetMode = (isMatchOpen || sidebarMode === 'match') ? 'match' : ((isDiaryOpen || sidebarMode === 'diary') ? 'diary' : 'cycle');
+  const isAiOpen = document.getElementById('aiReportWrapper') && document.getElementById('aiReportWrapper').style.display === 'block';
+  const targetMode = (isAiOpen || sidebarMode === 'aiReport')
+    ? 'aiReport'
+    : ((isMatchOpen || sidebarMode === 'match') ? 'match' : ((isDiaryOpen || sidebarMode === 'diary') ? 'diary' : 'cycle'));
   matchFilterPlayer = pid;
   syncCoachPlayerContext(targetMode, pid, pname);
   await switchMode(targetMode); 
@@ -8186,11 +8519,15 @@ function renderDashboardFromData(res) {
     .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
 
   const allDiariesMap = {};
+  const allAiEvalMap = {};
   players.forEach(p => {
     allDiariesMap[p.id] = (res.diaries || []).filter(d => d.playerId === p.id).map(d => {
       if (d.date) d.date = formatDateLocal(d.date);
       return d;
     });
+    allAiEvalMap[p.id] = (res.aiEvaluations || [])
+      .filter(ev => ev && ev.playerId === p.id)
+      .sort((a, b) => new Date(b.updatedAt || b.publishedAt || b.generatedAt || 0) - new Date(a.updatedAt || a.publishedAt || a.generatedAt || 0));
   });
 
   const thisMonday = dateStr(monday(new Date()));
@@ -8208,7 +8545,7 @@ function renderDashboardFromData(res) {
       const done = latest.weekStartDate >= thisMonday;
       let attAvg = 0, sucAvg = 0;
       if (latest.dailyAttempts) { attAvg = avg(latest.playerScores); sucAvg = avg(latest.coachScores); pSum += attAvg; cSum += sucAvg; count++; }
-      return `<td class="dash-cell" style="text-align:center; padding:8px; border:1px solid #e2e8f0; background:${done?'#f0fdf4':'white'};" onclick="openDashboardEntry('${esc(p.id)}', '${esc(p.name)}', '${t}', '${latest.entryId}')"><div style="font-size:10px; color:${done?'#16a34a':'#ef4444'}; font-weight:bold;">${done?'✔ 이번 바퀴 작성':'⚠ '+(latest.weekLabel||latest.weekStartDate)}</div><div style="font-size:10.5px;">시도 ${attAvg}회 / 성공 ${sucAvg}회</div></td>`;
+      return `<td class="dash-cell" style="text-align:center; padding:8px; border:1px solid #e2e8f0; background:${done?'#f0fdf4':'white'};" onclick="openDashboardEntry('${escJs(p.id)}', '${escJs(p.name)}', '${escJs(t)}', '${escJs(latest.entryId)}')"><div style="font-size:10px; color:${done?'#16a34a':'#ef4444'}; font-weight:bold;">${done?'✔ 이번 바퀴 작성':'⚠ '+esc(latest.weekLabel||latest.weekStartDate)}</div><div style="font-size:10.5px;">시도 ${attAvg}회 / 성공 ${sucAvg}회</div></td>`;
     }).join('');
 
     const pMatches = (res.matches || []).filter(m => m.playerId === p.id).map(m => {
@@ -8218,7 +8555,7 @@ function renderDashboardFromData(res) {
     const latestMatch = pMatches.length > 0 ? pMatches[0] : null;
     let matchCell = '';
     if (!latestMatch) {
-      matchCell = `<td class="dash-cell" style="text-align:center; color:#cbd5e1; padding:8px; border:1px solid #e2e8f0;" onclick="openDashboardMatch('${esc(p.id)}', '${esc(p.name)}', null)">미작성</td>`;
+      matchCell = `<td class="dash-cell" style="text-align:center; color:#cbd5e1; padding:8px; border:1px solid #e2e8f0;" onclick="openDashboardMatch('${escJs(p.id)}', '${escJs(p.name)}', null)">미작성</td>`;
     } else {
       const doneThisWeek = latestMatch.matchDate >= thisMonday;
       const opp = latestMatch.opponent ? `vs ${esc(latestMatch.opponent)}` : '경기';
@@ -8227,7 +8564,7 @@ function renderDashboardFromData(res) {
       const posInfo = `${pos1}/${pos2}`;
       const timeStr = (latestMatch.playingTime != null && latestMatch.playingTime !== '') ? `${latestMatch.playingTime}분` : '';
       const rateInfo = latestMatch.successRate || (latestMatch.attempts > 0 ? Math.round((latestMatch.successes / latestMatch.attempts) * 100) + '%' : '-');
-      matchCell = `<td class="dash-cell" style="text-align:center; padding:8px; border:1px solid #e2e8f0; background:${doneThisWeek?'#f0fdf4':'white'};" onclick="openDashboardMatch('${esc(p.id)}', '${esc(p.name)}', '${latestMatch.id || latestMatch.matchId}')"><div style="font-size:10px; color:${doneThisWeek?'#16a34a':'#0284c7'}; font-weight:bold;">${latestMatch.matchDate} ${opp} ${timeStr ? `<span style="color:#0284c7; font-size:9.5px; margin-left:3px;">· ${timeStr}</span>` : ''}</div><div style="font-size:10.5px; color:#475569; margin-top:2px;">${posInfo} <span style="font-weight:bold; color:var(--red);">(${rateInfo})</span></div></td>`;
+      matchCell = `<td class="dash-cell" style="text-align:center; padding:8px; border:1px solid #e2e8f0; background:${doneThisWeek?'#f0fdf4':'white'};" onclick="openDashboardMatch('${escJs(p.id)}', '${escJs(p.name)}', '${escJs(latestMatch.id || latestMatch.matchId)}')"><div style="font-size:10px; color:${doneThisWeek?'#16a34a':'#0284c7'}; font-weight:bold;">${esc(latestMatch.matchDate)} ${opp} ${timeStr ? `<span style="color:#0284c7; font-size:9.5px; margin-left:3px;">· ${esc(timeStr)}</span>` : ''}</div><div style="font-size:10.5px; color:#475569; margin-top:2px;">${esc(posInfo)} <span style="font-weight:bold; color:var(--red);">(${esc(rateInfo)})</span></div></td>`;
     }
 
     const pDiaries = allDiariesMap[p.id].sort((a,b) => new Date(b.date) - new Date(a.date));
@@ -8238,10 +8575,22 @@ function renderDashboardFromData(res) {
     } else {
       const recentDiariesThisWeek = pDiaries.filter(d => d.date >= thisMonday);
       const doneThisWeek = recentDiariesThisWeek.length > 0;
-      diaryCell = `<td class="dash-cell" style="text-align:center; padding:8px; border:1px solid #e2e8f0; background:${doneThisWeek?'#f0fdf4':'white'};" onclick="openDashboardDiary('${esc(p.id)}', '${esc(p.name)}', '${latestDiary.date}')"><div style="font-size:10px; color:${doneThisWeek?'#16a34a':'#ef4444'}; font-weight:bold;">${doneThisWeek ? `✔ 이번 주 ${recentDiariesThisWeek.length}건` : `⚠ 최근: ${latestDiary.date}`}</div></td>`;
+      diaryCell = `<td class="dash-cell" style="text-align:center; padding:8px; border:1px solid #e2e8f0; background:${doneThisWeek?'#f0fdf4':'white'};" onclick="openDashboardDiary('${escJs(p.id)}', '${escJs(p.name)}', '${escJs(latestDiary.date)}')"><div style="font-size:10px; color:${doneThisWeek?'#16a34a':'#ef4444'}; font-weight:bold;">${doneThisWeek ? `✔ 이번 주 ${recentDiariesThisWeek.length}건` : `⚠ 최근: ${esc(latestDiary.date)}`}</div></td>`;
     }
+
+    const pAiList = allAiEvalMap[p.id] || [];
+    const latestAi = pAiList[0] || null;
+    let aiCell = '';
+    if (!latestAi) {
+      aiCell = `<td class="dash-cell" style="text-align:center; padding:8px; border:1px solid #e2e8f0; color:#475569;" onclick="openDashboardAiReport('${escJs(p.id)}', '${escJs(p.name)}')"><div style="font-size:11px; font-weight:800; color:var(--red);">AI 평가</div><div style="font-size:10px; color:#94a3b8;">미생성</div></td>`;
+    } else {
+      const isPub = latestAi.status === 'published';
+      const dateTxt = formatDateLocal(latestAi.publishedAt || latestAi.updatedAt || latestAi.generatedAt || '');
+      aiCell = `<td class="dash-cell" style="text-align:center; padding:8px; border:1px solid #e2e8f0; background:${isPub ? '#f0fdf4' : '#fffbeb'};" onclick="openDashboardAiReport('${escJs(p.id)}', '${escJs(p.name)}')"><div style="font-size:10.5px; font-weight:800; color:${isPub ? '#16a34a' : '#b45309'};">${isPub ? '반영됨' : '초안 검토'}</div><div style="font-size:10px; color:#64748b;">${esc(dateTxt)}</div></td>`;
+    }
+
     const nameSuffix = p.archived ? `<div style="font-size:10px; color:#64748b; font-weight:600;">${esc(getArchiveYearValue(p))}년 졸업</div>` : '';
-    return `<tr style="border-bottom:1px solid #eee;"><td style="font-weight:bold; padding:8px; white-space:nowrap; border:1px solid #e2e8f0; border-left:none;">${p.photo?`<img src="${getDriveImgUrl(p.photo)}" style="width:22px;height:22px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px;">`:''}${esc(p.name)}${nameSuffix}</td>${cycleCells}${matchCell}${diaryCell}</tr>`;
+    return `<tr style="border-bottom:1px solid #eee;"><td style="font-weight:bold; padding:8px; white-space:nowrap; border:1px solid #e2e8f0; border-left:none;">${p.photo?`<img src="${getDriveImgUrl(p.photo)}" style="width:22px;height:22px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px;">`:''}${esc(p.name)}${nameSuffix}</td>${cycleCells}${matchCell}${diaryCell}${aiCell}</tr>`;
   }).join('');
 
   const activeCohorts = [...new Set(allPlayers.filter(p => !p.archived).map(p => getCohortValue(p)))].sort((a, b) => b.localeCompare(a));
@@ -8261,7 +8610,7 @@ function renderDashboardFromData(res) {
     <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
       <div>
         <h2 style="margin:0 0 4px;">전체 대시보드</h2>
-        <div style="font-size:11.5px; color:#64748b;">이번 바퀴(${thisMonday}~) 기준 모든 선수 현황 · 셀 클릭 시 일지로 바로 이동</div>
+        <div style="font-size:11.5px; color:#64748b;">이번 바퀴(${thisMonday}~) 기준 모든 선수 현황 · 셀 클릭 시 일지 또는 AI 종합 평가로 바로 이동</div>
       </div>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <select onchange="onDashboardCohortChange(this.value)" style="height:36px; padding:0 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; font-weight:700;">
@@ -8285,16 +8634,17 @@ function renderDashboardFromData(res) {
       </div>
     </div>
     <div class="table-responsive">
-      <table style="width:100%; border-collapse:collapse; font-size:11.5px; min-width:720px; font-variant-numeric:tabular-nums;">
+      <table style="width:100%; border-collapse:collapse; font-size:11.5px; min-width:820px; font-variant-numeric:tabular-nums;">
         <thead>
           <tr style="background:var(--black); color:white;">
             <th style="padding:10px 8px; text-align:left; border-right:1px solid #475569;">선수</th>
             ${types.map(t=>`<th style="padding:10px 8px; border-right:1px solid #475569;">${JOURNAL_TYPES[t].title}</th>`).join('')}
             <th style="padding:10px 8px; border-right:1px solid #475569;">경기 평가</th>
-            <th style="padding:10px 8px;">포토 일지</th>
+            <th style="padding:10px 8px; border-right:1px solid #475569;">포토 일지</th>
+            <th style="padding:10px 8px;">AI 종합 평가</th>
           </tr>
         </thead>
-        <tbody>${rows || `<tr><td colspan="${types.length+3}" style="text-align:center; color:#94a3b8; padding:20px;">등록된 선수가 없습니다.</td></tr>`}</tbody>
+        <tbody>${rows || `<tr><td colspan="${types.length+4}" style="text-align:center; color:#94a3b8; padding:20px;">등록된 선수가 없습니다.</td></tr>`}</tbody>
       </table>
     </div>`;
 }
@@ -8308,11 +8658,12 @@ function renderDashboardSkeleton() {
       ${types.map(() => `<td style="padding:10px 8px; border:1px solid #e2e8f0;"><div class="dash-skeleton-cell" style="width:90%; height:28px; margin:0 auto;"></div></td>`).join('')}
       <td style="padding:10px 8px; border:1px solid #e2e8f0;"><div class="dash-skeleton-cell" style="width:90%; height:28px; margin:0 auto;"></div></td>
       <td style="padding:10px 8px; border:1px solid #e2e8f0;"><div class="dash-skeleton-cell" style="width:90%; height:28px; margin:0 auto;"></div></td>
+      <td style="padding:10px 8px; border:1px solid #e2e8f0;"><div class="dash-skeleton-cell" style="width:90%; height:28px; margin:0 auto;"></div></td>
     </tr>`).join('');
 
   document.getElementById('dashboardCard').innerHTML = `
     <h2 style="margin:0 0 4px;">전체 대시보드</h2>
-    <div style="font-size:11.5px; color:#64748b; margin-bottom:16px;">이번 바퀴(${thisMonday}~) 기준 모든 선수 현황 · 셀 클릭 시 일지로 바로 이동</div>
+    <div style="font-size:11.5px; color:#64748b; margin-bottom:16px;">이번 바퀴(${thisMonday}~) 기준 모든 선수 현황 · 셀 클릭 시 일지 또는 AI 종합 평가로 바로 이동</div>
     <div style="display:flex; gap:14px; margin-bottom:20px; flex-wrap:wrap;">
       <div style="flex:1; min-width:140px; background:#fff5f5; border:1px solid #f1948a; border-radius:8px; padding:14px; text-align:center;">
         <div style="font-size:11px; color:#64748b;">팀 평균 (시도 횟수)</div>
@@ -8324,13 +8675,14 @@ function renderDashboardSkeleton() {
       </div>
     </div>
     <div class="table-responsive">
-      <table style="width:100%; border-collapse:collapse; font-size:11.5px; min-width:720px;">
+      <table style="width:100%; border-collapse:collapse; font-size:11.5px; min-width:820px;">
         <thead>
           <tr style="background:var(--black); color:white;">
             <th style="padding:10px 8px; text-align:left; border-right:1px solid #475569;">선수</th>
             ${types.map(t=>`<th style="padding:10px 8px; border-right:1px solid #475569;">${JOURNAL_TYPES[t].title}</th>`).join('')}
             <th style="padding:10px 8px; border-right:1px solid #475569;">경기 평가</th>
-            <th style="padding:10px 8px;">포토 일지</th>
+            <th style="padding:10px 8px; border-right:1px solid #475569;">포토 일지</th>
+            <th style="padding:10px 8px;">AI 종합 평가</th>
           </tr>
         </thead>
         <tbody>${dummyRows}</tbody>
@@ -8412,6 +8764,878 @@ async function openDashboardMatch(playerId, playerName, matchId) {
   renderMatchSidebar();
 }
 
+async function openDashboardAiReport(playerId, playerName) {
+  if (!playerId) return;
+  syncCoachPlayerContext('aiReport', playerId, playerName);
+  await switchMode('aiReport');
+}
+
+/* ---------- ✨ AI 종합 평가 · 방향성 · 목표 설정 (주기화 + 경기 평가 전용) ---------- */
+let aiEvalListCache = {};
+let aiCurrentEval = null;
+let aiSelectedPeriod = '4w';
+let aiIsGenerating = false;
+
+function computeClientMetricsSnapshot(playerId, periodKey = '4w', entriesList = [], matchesList = []) {
+  const validPeriod = periodKey === '8w' ? '8w' : (periodKey === 'all' ? 'all' : '4w');
+  const periodLabel = validPeriod === '8w' ? '최근 8주' : (validPeriod === 'all' ? '전체 기록' : '최근 4주');
+  const daysBack = validPeriod === '8w' ? 56 : (validPeriod === '4w' ? 28 : 0);
+  const cutoffDate = daysBack > 0 ? dateStr(new Date(Date.now() - daysBack * 86400000)) : '';
+
+  const pEntries = (entriesList || [])
+    .filter(e => e && e.playerId === playerId && (!cutoffDate || !e.weekStartDate || formatDateLocal(e.weekStartDate) >= cutoffDate))
+    .map(e => ({ ...e, weekStartDate: formatDateLocal(e.weekStartDate || '') }))
+    .sort((a, b) => String(a.weekStartDate).localeCompare(String(b.weekStartDate)));
+
+  const pMatches = (matchesList || [])
+    .filter(m => m && m.playerId === playerId && (!cutoffDate || !m.matchDate || formatDateLocal(m.matchDate) >= cutoffDate))
+    .map(m => ({ ...m, matchDate: formatDateLocal(m.matchDate || '') }))
+    .sort((a, b) => String(b.matchDate || b.createdAt || '').localeCompare(String(a.matchDate || a.createdAt || '')));
+
+  const cycles = {};
+  const recentQuestions = [];
+  ['pass', 'touch', 'dribble'].forEach(type => {
+    const list = pEntries.filter(e => (e.type || 'pass') === type);
+    let attSum = 0, sucSum = 0, cnt = 0;
+    let firstRate = null, lastRate = null;
+    list.forEach(en => {
+      const pScores = Array.isArray(en.playerScores) ? en.playerScores : [];
+      const cScores = Array.isArray(en.coachScores) ? en.coachScores : [];
+      let rowA = 0, rowS = 0, rowN = 0;
+      for (let i = 0; i < 5; i++) {
+        const a = Number(pScores[i]) || 0;
+        const s = Number(cScores[i]) || 0;
+        if (a > 0 || s > 0) {
+          rowA += a;
+          rowS += s;
+          rowN += 1;
+        }
+      }
+      if (rowN > 0) {
+        attSum += rowA / rowN;
+        sucSum += rowS / rowN;
+        cnt += 1;
+        const r = rowA > 0 ? Math.round((rowS / rowA) * 1000) / 10 : 0;
+        if (firstRate === null) firstRate = r;
+        lastRate = r;
+      }
+      if (Array.isArray(en.playerQuestions)) {
+        en.playerQuestions.forEach((q, idx) => {
+          const clean = String(q || '').trim();
+          if (clean) {
+            recentQuestions.push({
+              date: en.weekStartDate,
+              type: JOURNAL_TYPES[type].title,
+              week: `${idx + 1}주차`,
+              question: clean,
+              hasCoachReply: Boolean(String(en.coachFeedback || '').trim())
+            });
+          }
+        });
+      }
+    });
+    const avgAttempts = cnt > 0 ? Math.round((attSum / cnt) * 10) / 10 : 0;
+    const avgSuccesses = cnt > 0 ? Math.round((sucSum / cnt) * 10) / 10 : 0;
+    const successRate = avgAttempts > 0 ? Math.round((avgSuccesses / avgAttempts) * 1000) / 10 : 0;
+    cycles[type] = {
+      title: JOURNAL_TYPES[type].title,
+      entryCount: list.length,
+      avgAttempts,
+      avgSuccesses,
+      successRate,
+      earliestRate: firstRate,
+      latestRate: lastRate
+    };
+  });
+
+  let playSum = 0, playCnt = 0, mAtt = 0, mSuc = 0;
+  const posCounts = {};
+  pMatches.forEach(m => {
+    const pt = m.playingTime !== null && m.playingTime !== undefined && m.playingTime !== '' ? Number(m.playingTime) : null;
+    if (pt !== null && !Number.isNaN(pt)) { playSum += pt; playCnt += 1; }
+    mAtt += Number(m.attempts) || 0;
+    mSuc += Number(m.successes) || 0;
+    [m.firstHalfPosition, m.secondHalfPosition].forEach(pos => {
+      const c = String(pos || '').trim();
+      if (c && c !== '미출전') posCounts[c] = (posCounts[c] || 0) + 1;
+    });
+  });
+
+  return {
+    periodKey: validPeriod,
+    periodLabel,
+    cutoffDate,
+    totalEntries: pEntries.length,
+    totalMatches: pMatches.length,
+    cycles,
+    matches: {
+      count: pMatches.length,
+      avgPlayingTime: playCnt > 0 ? Math.round((playSum / playCnt) * 10) / 10 : 0,
+      totalAttempts: mAtt,
+      totalSuccesses: mSuc,
+      successRate: mAtt > 0 ? Math.round((mSuc / mAtt) * 1000) / 10 : 0,
+      topPositions: Object.entries(posCounts).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${k}(${v}회)`)
+    },
+    recentQuestions: recentQuestions.slice(-5)
+  };
+}
+
+function makeEmptyAiDraft(playerId, playerName, periodKey, snapshot) {
+  const periodLabel = periodKey === '8w' ? '최근 8주' : (periodKey === 'all' ? '전체 기록' : '최근 4주');
+  return {
+    evalId: '',
+    playerId,
+    playerName,
+    periodKey,
+    periodLabel,
+    status: 'draft',
+    summary: '',
+    strengths: [],
+    improvements: [],
+    direction: '',
+    recommendedGoals: {
+      cycleType: 'pass',
+      weekLabel: '다음 바퀴 집중 목표',
+      weeklyTargets: ['', '', '', '', ''],
+      matchIdpGoal: ''
+    },
+    coachNote: '',
+    metricsSnapshot: snapshot,
+    generatedAt: '',
+    reviewedBy: '',
+    publishedAt: '',
+    updatedAt: ''
+  };
+}
+
+async function fetchPlayerTrainingAndMatchesForMetrics(playerId) {
+  if (byTypeCache && Array.isArray(byTypeCache.entries) && Array.isArray(byTypeCache.matches)) {
+    return { entries: byTypeCache.entries, matches: byTypeCache.matches };
+  }
+  const [eRes, mRes] = await Promise.all([
+    api({ action: 'listEntries', playerId }, true),
+    api({ action: 'listMatchEvaluations', playerId, requesterId: currentUser.id, requesterRole: currentUser.role }, true)
+  ]);
+  return {
+    entries: eRes && eRes.ok && Array.isArray(eRes.entries) ? eRes.entries : [],
+    matches: mRes && mRes.ok && Array.isArray(mRes.matches) ? mRes.matches : []
+  };
+}
+
+async function showAiEvaluationView() {
+  hidePanels();
+  const wrapper = document.getElementById('aiReportWrapper');
+  const card = document.getElementById('aiReportCard');
+  if (!wrapper || !card) return;
+
+  const isCoach = currentUser && currentUser.role === 'coach';
+  const targetPlayerId = isCoach ? currentPlayerId : (currentUser ? currentUser.id : '');
+  const targetPlayerName = isCoach ? (currentPlayerName || playersInfo[targetPlayerId]?.name || '') : (currentUser ? currentUser.name : '');
+
+  if (!targetPlayerId) {
+    showEmpty();
+    return;
+  }
+
+  wrapper.style.display = 'block';
+  card.innerHTML = `<div style="padding:28px; text-align:center; color:#64748b; font-size:13px;">${esc(targetPlayerName)} 선수의 AI 종합 평가와 실측 기록을 불러오는 중입니다...</div>`;
+
+  const [evalRes, metricData] = await Promise.all([
+    api({
+      action: 'listAiEvaluations',
+      playerId: targetPlayerId,
+      requesterId: currentUser.id,
+      requesterRole: currentUser.role
+    }, true),
+    fetchPlayerTrainingAndMatchesForMetrics(targetPlayerId)
+  ]);
+
+  const list = evalRes && evalRes.ok && Array.isArray(evalRes.evaluations) ? evalRes.evaluations : [];
+  aiEvalListCache[targetPlayerId] = list;
+
+  if (aiCurrentEval && aiCurrentEval.playerId === targetPlayerId && aiCurrentEval.evalId) {
+    const matched = list.find(item => item.evalId === aiCurrentEval.evalId);
+    aiCurrentEval = matched ? JSON.parse(JSON.stringify(matched)) : (list[0] ? JSON.parse(JSON.stringify(list[0])) : null);
+  } else {
+    aiCurrentEval = list[0] ? JSON.parse(JSON.stringify(list[0])) : null;
+  }
+
+  const snapshot = computeClientMetricsSnapshot(targetPlayerId, aiSelectedPeriod, metricData.entries, metricData.matches);
+  if (isCoach) {
+    renderCoachAiSidebar(targetPlayerName, list);
+    renderCoachAiWorkspace(targetPlayerId, targetPlayerName, list, snapshot);
+  } else {
+    renderPlayerAiSidebar(list);
+    renderPlayerAiReportView(targetPlayerId, targetPlayerName, list);
+  }
+}
+
+function renderCoachAiSidebar(playerName, list) {
+  const sbBody = document.getElementById('sidebarBody');
+  if (!sbBody) return;
+  sbBody.innerHTML = `
+    <h3 style="margin-top:0;">${esc(playerName)} 평가 이력</h3>
+    <p style="font-size:11px; color:#64748b; margin-top:-4px; margin-bottom:10px;">저장된 초안 및 반영 기록 (${list.length}건)</p>
+    <div id="aiSidebarHistoryList">
+      ${list.length ? list.map(ev => {
+        const isPub = ev.status === 'published';
+        const dStr = formatDateLocal(ev.updatedAt || ev.publishedAt || ev.generatedAt || '');
+        const active = aiCurrentEval && aiCurrentEval.evalId === ev.evalId;
+        return `<div class="list-item" style="border-color:${active ? 'var(--red)' : '#e2e8f0'}; background:${active ? '#fef2f2' : '#fff'};" onclick="selectAiEvaluation('${escJs(ev.evalId)}')">
+          <div>
+            <div style="font-weight:800; color:${isPub ? '#16a34a' : '#b45309'};">${isPub ? '선수 반영됨' : '검토 초안'} · ${esc(ev.periodLabel || '최근 4주')}</div>
+            <div style="font-size:10.5px; color:#64748b; margin-top:2px;">${esc(dStr)} · ${(JOURNAL_TYPES[ev.recommendedGoals?.cycleType || 'pass'] || {}).title || ''}</div>
+          </div>
+          <i class="fa fa-chevron-right" style="color:#94a3b8; font-size:10px;"></i>
+        </div>`;
+      }).join('') : '<div style="font-size:11.5px; color:#94a3b8;">아직 생성된 AI 평가가 없습니다.</div>'}
+    </div>`;
+}
+
+function renderCoachAiWorkspace(playerId, playerName, list, snapshot) {
+  const card = document.getElementById('aiReportCard');
+  if (!card) return;
+  const userObj = (coachUsersListCache || []).find(u => u.id === playerId) || playersInfo[playerId] || {};
+  const photo = userObj.photo ? getDriveImgUrl(userObj.photo) : '';
+  const metaParts = [
+    userObj.cohort ? `${esc(userObj.cohort)}년` : '',
+    userObj.position || userObj.memo ? esc(userObj.position || userObj.memo) : ''
+  ].filter(Boolean).join(' · ');
+
+  const draft = aiCurrentEval && aiCurrentEval.playerId === playerId
+    ? aiCurrentEval
+    : makeEmptyAiDraft(playerId, playerName, aiSelectedPeriod, snapshot);
+
+  const cycleType = draft.recommendedGoals?.cycleType || 'pass';
+  const cats = (JOURNAL_TYPES[cycleType] || JOURNAL_TYPES.pass).categories;
+  const weeklyTargets = Array.isArray(draft.recommendedGoals?.weeklyTargets) ? draft.recommendedGoals.weeklyTargets : ['', '', '', '', ''];
+  const isPublished = draft.status === 'published';
+  const statusLine = draft.evalId
+    ? (isPublished
+      ? `<span style="color:#16a34a; font-weight:800;">선수에게 반영됨</span> · ${esc(formatDateLocal(draft.publishedAt || draft.updatedAt))}`
+      : `<span style="color:#b45309; font-weight:800;">작성 초안 (선수 미노출)</span> · ${esc(formatDateLocal(draft.updatedAt || draft.generatedAt))}`)
+    : `<span style="color:#64748b; font-weight:700;">새 평가 작성 중</span>`;
+
+  const cycleRowsHtml = ['pass', 'touch', 'dribble'].map(t => {
+    const c = snapshot.cycles[t];
+    const trendTxt = (c.earliestRate !== null && c.latestRate !== null && c.entryCount >= 2)
+      ? `${c.earliestRate}% → ${c.latestRate}%`
+      : '-';
+    return `<tr>
+      <td><strong>${esc(c.title)}</strong><div style="font-size:10.5px; color:#64748b;">${c.entryCount}건 · 추이 ${esc(trendTxt)}</div></td>
+      <td class="num">${c.avgAttempts} / ${c.avgSuccesses}</td>
+      <td class="num" style="font-weight:800; color:${c.successRate >= 60 ? '#0284c7' : '#0f172a'};">${c.successRate}%</td>
+    </tr>`;
+  }).join('');
+
+  const m = snapshot.matches;
+  const questionsHtml = snapshot.recentQuestions.length
+    ? `<div style="margin-top:14px; padding-top:12px; border-top:1px solid #e2e8f0;">
+        <div style="font-size:12px; font-weight:800; color:#0f172a; margin-bottom:6px;">선수 질문 기록</div>
+        ${snapshot.recentQuestions.map(q => `<div style="font-size:11.5px; color:#334155; padding:5px 0; border-bottom:1px solid #f1f5f9;">
+          <span style="color:#64748b; font-weight:700;">${esc(q.type)} ${esc(q.week)}</span> · ${esc(q.question)}
+        </div>`).join('')}
+      </div>`
+    : '';
+
+  card.innerHTML = `
+    <div class="ai-eval-head">
+      <div style="display:flex; align-items:center; gap:12px;">
+        ${photo ? `<img src="${photo}" referrerpolicy="no-referrer" style="width:44px; height:44px; border-radius:50%; object-fit:cover; border:2px solid #e2e8f0;">` : ''}
+        <div>
+          <h2 style="margin:0; font-size:19px; font-weight:900; color:#0f172a;">${esc(playerName)} · AI 종합 평가 및 목표 설정</h2>
+          <div style="font-size:12px; color:#64748b; margin-top:3px;">${metaParts ? metaParts + ' · ' : ''}주기화 일지와 경기 평가 데이터 기반 (포토 일지 제외)</div>
+        </div>
+      </div>
+      <div class="ai-eval-controls">
+        <select id="aiPeriodSelect" onchange="onAiPeriodChange(this.value)" aria-label="분석 기간 선택">
+          <option value="4w" ${aiSelectedPeriod === '4w' ? 'selected' : ''}>최근 4주</option>
+          <option value="8w" ${aiSelectedPeriod === '8w' ? 'selected' : ''}>최근 8주</option>
+          <option value="all" ${aiSelectedPeriod === 'all' ? 'selected' : ''}>전체 기록</option>
+        </select>
+        <button class="btn-inline btn-inline-red" id="btnRunAiGenerate" onclick="generateAiEvaluationForCurrentPlayer()" ${aiIsGenerating ? 'disabled' : ''}>
+          <i class="fa fa-chart-line"></i> ${aiIsGenerating ? 'AI 분석 생성 중...' : 'AI 종합 분석 생성'}
+        </button>
+        <button class="btn-inline" onclick="startManualAiEvaluation()">
+          <i class="fa fa-pen"></i> 직접 수동 작성
+        </button>
+      </div>
+    </div>
+
+    <div class="ai-split-grid">
+      <!-- 좌측: 실측 데이터 근거 요약 (가짜 점수판 금지, 실제 수치만 표시) -->
+      <div class="ai-panel">
+        <div class="ai-panel-title">
+          <span>실측 데이터 요약 (${esc(snapshot.periodLabel)})</span>
+          <span style="font-size:11px; color:#64748b; font-weight:600;">일지 ${snapshot.totalEntries}건 · 경기 ${snapshot.totalMatches}건</span>
+        </div>
+        <table class="ai-metric-table">
+          <thead>
+            <tr>
+              <th>훈련 영역</th>
+              <th class="num">시도 / 성공</th>
+              <th class="num">성공률</th>
+            </tr>
+          </thead>
+          <tbody>${cycleRowsHtml}</tbody>
+        </table>
+
+        <div style="margin-top:14px; padding-top:12px; border-top:1px solid #e2e8f0;">
+          <div style="font-size:12px; font-weight:800; color:#0f172a; margin-bottom:8px;">경기 평가 요약</div>
+          <table class="ai-metric-table">
+            <tbody>
+              <tr><td>출전 경기 수</td><td class="num" style="font-weight:800;">${m.count}경기</td></tr>
+              <tr><td>평균 출전 시간</td><td class="num" style="font-weight:800;">${m.avgPlayingTime}분</td></tr>
+              <tr><td>경기 핵심 지표 시도 / 성공</td><td class="num" style="font-weight:800;">${m.totalAttempts} / ${m.totalSuccesses} (${m.successRate}%)</td></tr>
+              <tr><td>주요 포지션</td><td class="num" style="font-weight:700;">${m.topPositions.length ? esc(m.topPositions.join(', ')) : '-'}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        ${questionsHtml}
+      </div>
+
+      <!-- 우측: 지도자 검수 및 선수 반영 에디터 -->
+      <div class="ai-panel">
+        <div class="ai-panel-title">
+          <span>지도자 검토 및 목표 설정</span>
+          <span style="font-size:11.5px; font-weight:600;">${statusLine}</span>
+        </div>
+
+        <div class="ai-form-group">
+          <label for="aiEditSummary">종합 진단 요약</label>
+          <textarea id="aiEditSummary" rows="3" placeholder="주기화 훈련 추이와 경기 지표에 대한 종합 평가를 입력하거나 [AI 종합 분석 생성]을 눌러 초안을 만드세요.">${esc(draft.summary || '')}</textarea>
+        </div>
+
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+          <div class="ai-form-group">
+            <label for="aiEditStrengths">강점 (줄바꿈으로 구분)</label>
+            <textarea id="aiEditStrengths" rows="3" placeholder="예: 패스 시도 대비 성공률 꾸준히 유지">${esc((draft.strengths || []).join('\n'))}</textarea>
+          </div>
+          <div class="ai-form-group">
+            <label for="aiEditImprovements">보완 포인트 (줄바꿈으로 구분)</label>
+            <textarea id="aiEditImprovements" rows="3" placeholder="예: 압박 상황 전진 터치 성공률 개선">${esc((draft.improvements || []).join('\n'))}</textarea>
+          </div>
+        </div>
+
+        <div class="ai-form-group">
+          <label for="aiEditDirection">다음 훈련 · 경기 발전 방향성</label>
+          <textarea id="aiEditDirection" rows="2" placeholder="선수가 다음 바퀴와 경기에서 우선 집중해야 할 방향성을 적어주세요.">${esc(draft.direction || '')}</textarea>
+        </div>
+
+        <div style="border-top:1px solid #e2e8f0; padding-top:14px; margin-top:6px;">
+          <div style="font-size:12.5px; font-weight:900; color:var(--red); margin-bottom:10px;">선수 목표 자동 채우기 추천안</div>
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px;">
+            <div class="ai-form-group">
+              <label for="aiEditCycleType">추천 주기화 유형</label>
+              <select id="aiEditCycleType" onchange="updateAiWeekTargetLabels(this.value)">
+                <option value="pass" ${cycleType === 'pass' ? 'selected' : ''}>패스 주기화</option>
+                <option value="touch" ${cycleType === 'touch' ? 'selected' : ''}>터치 주기화</option>
+                <option value="dribble" ${cycleType === 'dribble' ? 'selected' : ''}>드리블 주기화</option>
+              </select>
+            </div>
+            <div class="ai-form-group">
+              <label for="aiEditWeekLabel">추천 바퀴 이름</label>
+              <input type="text" id="aiEditWeekLabel" value="${esc(draft.recommendedGoals?.weekLabel || '다음 바퀴 집중 목표')}" placeholder="예: 다음 바퀴 집중 목표">
+            </div>
+          </div>
+
+          <div id="aiWeekTargetsContainer" class="ai-form-group">
+            <label>1주차 ~ 5주차 세부 목표 (선수가 1클릭으로 일지에 적용 가능)</label>
+            ${cats.map((c, idx) => `
+              <div class="ai-week-row">
+                <span class="ai-week-lbl" data-week-idx="${idx}">${esc(c)}</span>
+                <input type="text" id="aiEditWeekTarget${idx}" value="${esc(weeklyTargets[idx] || '')}" placeholder="${idx + 1}주차 훈련 목표 입력">
+              </div>`).join('')}
+          </div>
+
+          <div class="ai-form-group">
+            <label for="aiEditMatchIdpGoal">다음 경기 추천 IDP 개인 목표</label>
+            <input type="text" id="aiEditMatchIdpGoal" value="${esc(draft.recommendedGoals?.matchIdpGoal || '')}" placeholder="선수가 경기 평가 시 1클릭으로 불러올 IDP 목표">
+          </div>
+        </div>
+
+        <div class="ai-form-group">
+          <label for="aiEditCoachNote">지도자 코멘트 / 질문 답변 포인트</label>
+          <textarea id="aiEditCoachNote" rows="2" placeholder="선수에게 전달할 추가 코칭 메모나 훈련 중 질문에 대한 답을 입력하세요.">${esc(draft.coachNote || '')}</textarea>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; padding-top:10px; border-top:1px solid #e2e8f0;">
+          <div>
+            ${draft.evalId ? `<button class="btn-inline" style="color:#ef4444; border-color:#fecaca;" onclick="deleteCurrentAiEvaluation('${escJs(draft.evalId)}')"><i class="fa fa-trash"></i> 삭제</button>` : ''}
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn-inline" onclick="saveCurrentAiEvaluation('draft')"><i class="fa fa-floppy-disk"></i> 초안 저장</button>
+            <button class="btn-inline btn-inline-red" onclick="saveCurrentAiEvaluation('published')"><i class="fa fa-check"></i> 검토 완료 · 선수 목표에 반영</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-top:18px; border:1px solid #e2e8f0; border-radius:8px; overflow:hidden; background:#ffffff;">
+      <div style="padding:12px 16px; background:#f8fafc; border-bottom:1px solid #e2e8f0; font-size:13px; font-weight:900; color:#0f172a;">
+        ${esc(playerName)} 평가 보관함 (${list.length}건)
+      </div>
+      ${list.length ? list.map(ev => {
+        const isPub = ev.status === 'published';
+        const dTxt = formatDateLocal(ev.publishedAt || ev.updatedAt || ev.generatedAt || '');
+        const isActive = draft.evalId === ev.evalId;
+        return `<div class="ai-history-row ${isActive ? 'active' : ''}" onclick="selectAiEvaluation('${escJs(ev.evalId)}')">
+          <div>
+            <div style="font-size:12.5px; font-weight:800; color:#0f172a;">
+              <span style="color:${isPub ? '#16a34a' : '#b45309'};">${isPub ? '선수 반영됨' : '검토 초안'}</span>
+              · ${esc(ev.periodLabel || '최근 4주')}
+              · ${(JOURNAL_TYPES[ev.recommendedGoals?.cycleType || 'pass'] || {}).title || ''}
+            </div>
+            <div style="font-size:12px; color:#475569; margin-top:3px;">${esc((ev.summary || ev.direction || '').slice(0, 90))}</div>
+          </div>
+          <div style="font-size:11.5px; color:#64748b; white-space:nowrap; font-variant-numeric:tabular-nums;">${esc(dTxt)}</div>
+        </div>`;
+      }).join('') : '<div style="padding:20px; text-align:center; font-size:12.5px; color:#94a3b8;">상단 [AI 종합 분석 생성] 또는 [직접 수동 작성]으로 첫 평가를 작성해보세요.</div>'}
+    </div>`;
+}
+
+function updateAiWeekTargetLabels(cycleType) {
+  const cats = (JOURNAL_TYPES[cycleType] || JOURNAL_TYPES.pass).categories;
+  document.querySelectorAll('#aiWeekTargetsContainer .ai-week-lbl').forEach(el => {
+    const idx = parseInt(el.getAttribute('data-week-idx'), 10);
+    if (!Number.isNaN(idx) && cats[idx]) el.innerText = cats[idx];
+  });
+}
+
+async function onAiPeriodChange(val) {
+  aiSelectedPeriod = val === '8w' ? '8w' : (val === 'all' ? 'all' : '4w');
+  await showAiEvaluationView();
+}
+
+function startManualAiEvaluation() {
+  if (!currentPlayerId) return;
+  aiCurrentEval = makeEmptyAiDraft(currentPlayerId, currentPlayerName, aiSelectedPeriod, null);
+  showAiEvaluationView();
+  setTimeout(() => {
+    const el = document.getElementById('aiEditSummary');
+    if (el) el.focus();
+  }, 80);
+}
+
+function selectAiEvaluation(evalId) {
+  const list = aiEvalListCache[currentPlayerId] || [];
+  const found = list.find(ev => ev.evalId === evalId);
+  if (!found) return;
+  aiCurrentEval = JSON.parse(JSON.stringify(found));
+  if (found.periodKey) aiSelectedPeriod = found.periodKey;
+  showAiEvaluationView();
+}
+
+async function generateAiEvaluationForCurrentPlayer() {
+  if (!currentPlayerId || aiIsGenerating) return;
+  aiIsGenerating = true;
+  const btn = document.getElementById('btnRunAiGenerate');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> AI 분석 생성 중...';
+  }
+  loading(true, '주기화 일지와 경기 평가를 종합 분석하고 있습니다...');
+  try {
+    const res = await callAdminApi({
+      action: 'aiGeneratePlayerPlan',
+      playerId: currentPlayerId,
+      periodKey: aiSelectedPeriod
+    }, () => generateAiEvaluationForCurrentPlayer());
+    loading(false);
+    aiIsGenerating = false;
+    if (!res) {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa fa-chart-line"></i> AI 종합 분석 생성';
+      }
+      return;
+    }
+    if (res.ok && res.evaluation) {
+      aiCurrentEval = res.evaluation;
+      if (byTypeCache && Array.isArray(byTypeCache.aiEvaluations)) {
+        byTypeCache.aiEvaluations = [res.evaluation, ...byTypeCache.aiEvaluations.filter(x => x.evalId !== res.evaluation.evalId)];
+      }
+      uiToast('AI 분석 초안이 생성되었습니다. 내용을 검토 후 반영해주세요.');
+      await showAiEvaluationView();
+    } else {
+      await uiAlert(res.error || 'AI 분석 생성에 실패했습니다.', 'AI 분석 안내');
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa fa-chart-line"></i> AI 종합 분석 생성';
+      }
+    }
+  } catch (err) {
+    loading(false);
+    aiIsGenerating = false;
+    await uiAlert('AI 분석 요청 중 오류가 발생했습니다: ' + (err.message || err), '오류');
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="fa fa-chart-line"></i> AI 종합 분석 생성';
+    }
+  }
+}
+
+function collectAiEvaluationFormData(status) {
+  const splitLines = (id) => String(document.getElementById(id)?.value || '')
+    .split('\n')
+    .map(s => s.trim())
+    .filter(Boolean);
+  const cycleType = document.getElementById('aiEditCycleType')?.value || 'pass';
+  const weekLabel = String(document.getElementById('aiEditWeekLabel')?.value || '다음 바퀴 집중 목표').trim();
+  const weeklyTargets = [0, 1, 2, 3, 4].map(i => String(document.getElementById(`aiEditWeekTarget${i}`)?.value || '').trim());
+  const matchIdpGoal = String(document.getElementById('aiEditMatchIdpGoal')?.value || '').trim();
+  const summary = String(document.getElementById('aiEditSummary')?.value || '').trim();
+  const direction = String(document.getElementById('aiEditDirection')?.value || '').trim();
+  const coachNote = String(document.getElementById('aiEditCoachNote')?.value || '').trim();
+  const periodLabel = aiSelectedPeriod === '8w' ? '최근 8주' : (aiSelectedPeriod === 'all' ? '전체 기록' : '최근 4주');
+
+  return {
+    evalId: (aiCurrentEval && aiCurrentEval.playerId === currentPlayerId ? aiCurrentEval.evalId : '') || '',
+    playerId: currentPlayerId,
+    playerName: currentPlayerName,
+    periodKey: aiSelectedPeriod,
+    periodLabel,
+    status,
+    summary,
+    strengths: splitLines('aiEditStrengths'),
+    improvements: splitLines('aiEditImprovements'),
+    direction,
+    recommendedGoals: {
+      cycleType,
+      weekLabel,
+      weeklyTargets,
+      matchIdpGoal
+    },
+    coachNote,
+    metricsSnapshot: (aiCurrentEval && aiCurrentEval.metricsSnapshot) || null
+  };
+}
+
+async function saveCurrentAiEvaluation(status) {
+  if (!currentPlayerId) return;
+  const ev = collectAiEvaluationFormData(status);
+  if (!ev.summary && !ev.direction) {
+    await uiAlert('종합 진단 요약 또는 다음 방향성을 입력해주세요.', '입력 확인');
+    return;
+  }
+  loading(true, status === 'published' ? '검토 완료된 목표를 선수에게 반영하는 중...' : '초안을 저장하는 중...');
+  const res = await callAdminApi({
+    action: 'saveAiEvaluation',
+    evaluation: ev
+  }, () => saveCurrentAiEvaluation(status));
+  loading(false);
+  if (!res) return;
+  if (res.ok && res.evaluation) {
+    aiCurrentEval = res.evaluation;
+    if (byTypeCache) {
+      const list = Array.isArray(byTypeCache.aiEvaluations) ? byTypeCache.aiEvaluations : [];
+      byTypeCache.aiEvaluations = [res.evaluation, ...list.filter(x => x.evalId !== res.evaluation.evalId)];
+    }
+    uiToast(status === 'published' ? '선수에게 AI 평가 및 목표가 반영되었습니다.' : '초안이 저장되었습니다.');
+    await showAiEvaluationView();
+  } else {
+    await uiAlert(res.error || '저장에 실패했습니다.', '오류');
+  }
+}
+
+async function deleteCurrentAiEvaluation(evalId) {
+  if (!evalId) return;
+  if (!(await uiConfirm('이 AI 종합 평가 기록을 삭제하시겠습니까?', '평가 삭제'))) return;
+  loading(true, '평가 기록을 삭제하는 중...');
+  const res = await callAdminApi({ action: 'deleteAiEvaluation', evalId }, () => deleteCurrentAiEvaluation(evalId));
+  loading(false);
+  if (!res) return;
+  if (res.ok) {
+    aiCurrentEval = null;
+    if (byTypeCache && Array.isArray(byTypeCache.aiEvaluations)) {
+      byTypeCache.aiEvaluations = byTypeCache.aiEvaluations.filter(x => x.evalId !== evalId);
+    }
+    uiToast('삭제되었습니다.');
+    await showAiEvaluationView();
+  } else {
+    await uiAlert(res.error || '삭제 실패', '오류');
+  }
+}
+
+/* ---------- 👤 선수 화면: 지도자 반영 방향성 · 목표 조회 & 1클릭 일지/경기 반영 ---------- */
+function renderPlayerAiSidebar(list) {
+  const sbBody = document.getElementById('sidebarBody');
+  if (!sbBody) return;
+  sbBody.innerHTML = `
+    <h3 style="margin-top:0;">지도자 반영 목표</h3>
+    <p style="font-size:11px; color:#64748b; margin-top:-4px; margin-bottom:10px;">지도자님이 검토 후 전달한 평가 및 목표입니다.</p>
+    ${list.length ? list.map(ev => {
+      const dStr = formatDateLocal(ev.publishedAt || ev.updatedAt || '');
+      const active = aiCurrentEval && aiCurrentEval.evalId === ev.evalId;
+      return `<div class="list-item" style="border-color:${active ? 'var(--red)' : '#e2e8f0'}; background:${active ? '#fef2f2' : '#fff'};" onclick="selectAiEvaluation('${escJs(ev.evalId)}')">
+        <div>
+          <div style="font-weight:800; color:#0f172a;">${esc(ev.recommendedGoals?.weekLabel || '맞춤 발전 목표')}</div>
+          <div style="font-size:10.5px; color:#64748b; margin-top:2px;">${esc(dStr)} · ${(JOURNAL_TYPES[ev.recommendedGoals?.cycleType || 'pass'] || {}).title || ''}</div>
+        </div>
+        <i class="fa fa-chevron-right" style="color:#94a3b8; font-size:10px;"></i>
+      </div>`;
+    }).join('') : '<div style="font-size:11.5px; color:#94a3b8;">아직 전달된 목표가 없습니다.</div>'}`;
+}
+
+function renderPlayerAiReportView(playerId, playerName, list) {
+  const card = document.getElementById('aiReportCard');
+  if (!card) return;
+  if (!list.length) {
+    card.innerHTML = `
+      <div style="padding:36px 20px; text-align:center;">
+        <div style="font-size:17px; font-weight:900; color:#0f172a; margin-bottom:8px;">아직 지도자님이 반영한 AI 평가 및 목표가 없습니다</div>
+        <div style="font-size:13px; color:#64748b; line-height:1.6;">주기화 훈련 일지와 경기 평가를 꾸준히 기록하면<br>지도자님이 AI 분석을 검토해 맞춤 방향성과 목표를 전달해드립니다.</div>
+      </div>`;
+    return;
+  }
+
+  const ev = (aiCurrentEval && list.find(x => x.evalId === aiCurrentEval.evalId)) || list[0];
+  const cycleType = ev.recommendedGoals?.cycleType || 'pass';
+  const cycleTitle = (JOURNAL_TYPES[cycleType] || JOURNAL_TYPES.pass).title;
+  const cats = (JOURNAL_TYPES[cycleType] || JOURNAL_TYPES.pass).categories;
+  const targets = Array.isArray(ev.recommendedGoals?.weeklyTargets) ? ev.recommendedGoals.weeklyTargets : [];
+  const pubDate = formatDateLocal(ev.publishedAt || ev.updatedAt || '');
+
+  card.innerHTML = `
+    <div class="ai-eval-head">
+      <div>
+        <h2 style="margin:0; font-size:19px; font-weight:900; color:#0f172a;">${esc(playerName)} · 나의 성장 방향성 및 추천 목표</h2>
+        <div style="font-size:12px; color:#64748b; margin-top:3px;">지도자 반영일: ${esc(pubDate)} · 분석 기간: ${esc(ev.periodLabel || '최근 4주')}</div>
+      </div>
+      <div class="ai-eval-controls">
+        <button class="btn-inline btn-inline-red" onclick="applyPublishedGoalToCycle('${escJs(ev.evalId)}')">
+          <i class="fa fa-clipboard-check"></i> 추천 목표 주기화 일지에 적용
+        </button>
+        <button class="btn-inline btn-inline-black" onclick="applyPublishedGoalToMatch('${escJs(ev.evalId)}')">
+          <i class="fa fa-futbol"></i> 경기 IDP 목표 바로 채우기
+        </button>
+      </div>
+    </div>
+
+    <div class="ai-panel" style="margin-bottom:14px;">
+      <div class="ai-panel-title"><span>지도자 종합 진단</span></div>
+      <div style="font-size:13.5px; line-height:1.65; color:#0f172a;">${esc(ev.summary || '')}</div>
+      ${(ev.strengths?.length || ev.improvements?.length) ? `
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:16px; margin-top:14px; padding-top:14px; border-top:1px solid #e2e8f0;">
+          <div>
+            <div style="font-size:12px; font-weight:800; color:#16a34a; margin-bottom:6px;">잘하고 있는 점</div>
+            <ul style="margin:0; padding-left:18px; font-size:12.5px; color:#334155; line-height:1.6;">
+              ${(ev.strengths || []).map(s => `<li>${esc(s)}</li>`).join('') || '<li>-</li>'}
+            </ul>
+          </div>
+          <div>
+            <div style="font-size:12px; font-weight:800; color:#b45309; margin-bottom:6px;">더 집중할 점</div>
+            <ul style="margin:0; padding-left:18px; font-size:12.5px; color:#334155; line-height:1.6;">
+              ${(ev.improvements || []).map(s => `<li>${esc(s)}</li>`).join('') || '<li>-</li>'}
+            </ul>
+          </div>
+        </div>` : ''}
+    </div>
+
+    <div class="ai-panel" style="margin-bottom:14px;">
+      <div class="ai-panel-title"><span>앞으로의 방향성</span></div>
+      <div style="font-size:13.5px; font-weight:700; line-height:1.65; color:#0f172a;">${esc(ev.direction || '')}</div>
+      ${ev.coachNote ? `<div style="margin-top:10px; padding-top:10px; border-top:1px solid #e2e8f0; font-size:12.5px; color:#475569;"><strong>지도자 메모:</strong> ${esc(ev.coachNote)}</div>` : ''}
+    </div>
+
+    <div class="ai-panel">
+      <div class="ai-panel-title">
+        <span>추천 세부 목표 (${esc(cycleTitle)} · ${esc(ev.recommendedGoals?.weekLabel || '다음 바퀴')})</span>
+      </div>
+      <table class="ai-metric-table">
+        <tbody>
+          ${cats.map((c, idx) => `<tr><td style="width:36%; font-weight:700; color:#475569;">${esc(c)}</td><td>${esc(targets[idx] || '-')}</td></tr>`).join('')}
+          <tr><td style="font-weight:800; color:var(--red);">다음 경기 추천 IDP 목표</td><td style="font-weight:700;">${esc(ev.recommendedGoals?.matchIdpGoal || '-')}</td></tr>
+        </tbody>
+      </table>
+    </div>`;
+}
+
+async function refreshPlayerPublishedGoalBanner(playerId) {
+  const banner = document.getElementById('playerPublishedGoalBanner');
+  if (!banner) return;
+  if (!playerId || (sidebarMode !== 'cycle' && sidebarMode !== 'match')) {
+    banner.style.display = 'none';
+    return;
+  }
+
+  let list = aiEvalListCache[playerId];
+  if (!list) {
+    const res = await api({
+      action: 'listAiEvaluations',
+      playerId,
+      requesterId: currentUser?.id || playerId,
+      requesterRole: currentUser?.role || 'player',
+      status: 'published'
+    }, true);
+    if (res && res.ok && Array.isArray(res.evaluations)) {
+      list = res.evaluations.filter(ev => ev.status === 'published');
+    } else {
+      list = [];
+    }
+  } else {
+    list = list.filter(ev => ev.status === 'published');
+  }
+
+  // Re-check mode after async fetch so banner never leaks into other tabs
+  if ((sidebarMode !== 'cycle' && sidebarMode !== 'match') || currentPlayerId !== playerId) {
+    banner.style.display = 'none';
+    return;
+  }
+
+  const latest = list[0];
+  if (!latest) {
+    banner.style.display = 'none';
+    return;
+  }
+
+  if (!aiEvalListCache[playerId]) aiEvalListCache[playerId] = list;
+  const cycleType = latest.recommendedGoals?.cycleType || 'pass';
+  const cycleTitle = (JOURNAL_TYPES[cycleType] || JOURNAL_TYPES.pass).title;
+  const pubDate = formatDateLocal(latest.publishedAt || latest.updatedAt || '');
+  const idpGoal = latest.recommendedGoals?.matchIdpGoal || '';
+
+  banner.innerHTML = `
+    <div class="ai-goal-banner-card">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+        <div style="flex:1; min-width:240px;">
+          <div style="font-size:12px; font-weight:900; color:var(--red); margin-bottom:4px;">
+            지도자 반영 방향성 및 목표 · ${esc(cycleTitle)} · ${esc(pubDate)}
+          </div>
+          <div style="font-size:13px; font-weight:700; color:#0f172a; line-height:1.5;">${esc(latest.direction || latest.summary || '')}</div>
+          ${idpGoal ? `<div style="font-size:12px; color:#475569; margin-top:4px;"><strong>추천 경기 IDP:</strong> ${esc(idpGoal)}</div>` : ''}
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          ${sidebarMode === 'cycle' ? `
+            <button class="btn-inline btn-inline-red" onclick="applyPublishedGoalToCycle('${escJs(latest.evalId)}')">
+              <i class="fa fa-clipboard-check"></i> 추천 목표 주기화 일지에 적용
+            </button>` : ''}
+          ${sidebarMode === 'match' ? `
+            <button class="btn-inline btn-inline-red" onclick="applyPublishedGoalToMatch('${escJs(latest.evalId)}')">
+              <i class="fa fa-futbol"></i> 경기 IDP 목표 바로 채우기
+            </button>` : ''}
+          <button class="btn-inline" onclick="switchMode('aiReport')">전체 리포트 보기</button>
+        </div>
+      </div>
+    </div>`;
+  banner.style.display = 'block';
+}
+
+function findPublishedEvalById(evalId) {
+  const list = aiEvalListCache[currentPlayerId] || [];
+  return list.find(ev => ev.evalId === evalId && ev.status === 'published')
+    || (byTypeCache?.aiEvaluations || []).find(ev => ev.evalId === evalId)
+    || null;
+}
+
+async function applyPublishedGoalToCycle(evalId) {
+  const ev = findPublishedEvalById(evalId);
+  if (!ev) {
+    uiToast('반영할 목표 데이터를 찾을 수 없습니다.', 'error');
+    return;
+  }
+  const cycleType = ['pass', 'touch', 'dribble'].includes(ev.recommendedGoals?.cycleType)
+    ? ev.recommendedGoals.cycleType
+    : 'pass';
+  const weekLabel = String(ev.recommendedGoals?.weekLabel || '다음 바퀴 집중 목표').trim();
+  const targets = Array.isArray(ev.recommendedGoals?.weeklyTargets) ? ev.recommendedGoals.weeklyTargets : [];
+  const todayStr = dateStr(new Date());
+
+  await flushPendingSaves();
+  currentType = cycleType;
+  sidebarMode = 'cycle';
+  syncCoachPlayerContext('cycle');
+  renderCycleBody();
+
+  const listRes = await api({ action: 'listEntries', playerId: currentPlayerId, type: cycleType }, true);
+  const existing = listRes && listRes.ok && Array.isArray(listRes.entries)
+    ? listRes.entries.find(e => e.weekStartDate === todayStr)
+    : null;
+
+  if (existing) {
+    currentEntry = JSON.parse(JSON.stringify(existing));
+    applySafeguards();
+    let filled = 0;
+    DAYS.forEach(d => {
+      for (let ci = 0; ci < 5; ci++) {
+        if (!String(currentEntry.goals[d][ci] || '').trim() && targets[ci]) {
+          currentEntry.goals[d][ci] = targets[ci];
+          filled++;
+        }
+      }
+    });
+    calculateAverages();
+    markEntryClean(currentEntry);
+    if (filled > 0) isEntryDirty = true;
+    renderJournal();
+    uiToast(filled > 0 ? '오늘자 기존 일지의 빈 칸에 추천 목표를 채웠습니다. 저장 버튼을 눌러 반영하세요.' : '오늘자 일지가 이미 작성되어 있어 기존 내용을 유지했습니다.');
+    return;
+  }
+
+  const cats = JOURNAL_TYPES[cycleType].categories;
+  currentEntry = {
+    entryId: null,
+    playerId: currentPlayerId,
+    playerName: currentPlayerName || currentUser.name,
+    type: cycleType,
+    weekStartDate: todayStr,
+    weekLabel,
+    goals: {},
+    playerScores: cats.map(() => 0),
+    coachScores: cats.map(() => 0),
+    playerQuestions: cats.map(() => ''),
+    videos: cats.map(() => ({ url: '', name: '' })),
+    playerComment: '',
+    coachFeedback: '',
+    dailyAttempts: {},
+    dailySuccesses: {},
+    dayStatus: {}
+  };
+  DAYS.forEach(d => {
+    currentEntry.goals[d] = cats.map((_, ci) => targets[ci] || '');
+    currentEntry.dailyAttempts[d] = cats.map(() => 0);
+    currentEntry.dailySuccesses[d] = cats.map(() => 0);
+    currentEntry.dayStatus[d] = cats.map(() => 'normal');
+  });
+  currentMobileTab = 0;
+  expandedAccordionDay = null;
+  markEntryClean(currentEntry);
+  isEntryDirty = true;
+  renderJournal();
+  uiToast('추천 목표가 새 주기화 일지에 채워졌습니다. 확인 후 [수동 저장]을 눌러주세요.');
+}
+
+async function applyPublishedGoalToMatch(evalId) {
+  const ev = findPublishedEvalById(evalId);
+  if (!ev) {
+    uiToast('반영할 경기 목표 데이터를 찾을 수 없습니다.', 'error');
+    return;
+  }
+  const idpGoal = String(ev.recommendedGoals?.matchIdpGoal || ev.direction || '').trim();
+  const cycleType = ev.recommendedGoals?.cycleType || 'pass';
+
+  if (sidebarMode !== 'match' || document.getElementById('matchWrapper')?.style.display !== 'block') {
+    await switchMode('match');
+  }
+  if (editingMatchId) {
+    resetMatchForm(true);
+  }
+  const goalEl = document.getElementById('matchIdpGoal');
+  const topicEl = document.getElementById('matchPeriodTopic');
+  if (topicEl && !topicEl.value) {
+    const prefix = cycleType === 'touch' ? '터치:' : (cycleType === 'dribble' ? '드리블:' : '패스:');
+    const opt = [...topicEl.options].find(o => o.value.startsWith(prefix));
+    if (opt) topicEl.value = opt.value;
+    if (typeof onMatchPeriodTopicChange === 'function') onMatchPeriodTopicChange();
+  }
+  if (goalEl) {
+    goalEl.value = idpGoal;
+    goalEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    goalEl.focus();
+  }
+  uiToast('지도자 추천 경기 IDP 목표가 입력되었습니다.');
+}
+
 /* ---------- 📊 심층 분석 ---------- */
 function getQuarterFromDate(dateStr) {
   const m = parseInt(dateStr.split('-')[1]);
@@ -8430,7 +9654,7 @@ async function showAnalytics(){
   
   function renderAnalyticsShell() {
     document.getElementById('analyticsCard').innerHTML = `
-      <h2 style="margin:0 0 14px;">📊 심층 분석 대시보드</h2>
+      <h2 style="margin:0 0 14px;">심층 분석 대시보드</h2>
       <div class="analytics-tabs"><button id="tabBtnPlayer" class="active" onclick="setAnalyticsMode('player')">개인 분석 및 1:1 비교</button><button id="tabBtnWeek" onclick="setAnalyticsMode('week')">바퀴별 전체 팀 분석</button></div>
       <div id="analyticsControlsArea" class="analytics-controls" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:20px; background:#f8fafc; padding:14px; border-radius:8px; border:1px solid #cbd5e1;"></div>
       <div id="analyticsContent" style="display:none;"></div><div id="analyticsEmpty" class="empty" style="color:#94a3b8; display:block;">기준을 선택해주세요.</div>`;
@@ -9116,9 +10340,9 @@ function renderCycleMergeModalBody() {
         <div>
           <label style="font-size:11px; font-weight:bold; color:#475569; display:block; margin-bottom:2px;">통합할 주기화 유형</label>
           <select id="mergeTargetType" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; background:white;">
-            <option value="pass" ${currentMergeManagerType==='pass'?'selected':''}>⚽ 패스 주기화</option>
-            <option value="touch" ${currentMergeManagerType==='touch'?'selected':''}>🎯 터치 주기화</option>
-            <option value="dribble" ${currentMergeManagerType==='dribble'?'selected':''}>⚡ 드리블 주기화</option>
+            <option value="pass" ${currentMergeManagerType==='pass'?'selected':''}>패스 주기화</option>
+            <option value="touch" ${currentMergeManagerType==='touch'?'selected':''}>터치 주기화</option>
+            <option value="dribble" ${currentMergeManagerType==='dribble'?'selected':''}>드리블 주기화</option>
           </select>
         </div>
         <div>
@@ -9132,7 +10356,7 @@ function renderCycleMergeModalBody() {
       </div>
 
       <div style="margin-bottom:12px;">
-        <label style="font-size:10.5px; color:#64748b; display:block; margin-bottom:3px;">⚡ 기존 바퀴에서 선택하여 맞추기</label>
+        <label style="font-size:10.5px; color:#64748b; display:block; margin-bottom:3px;">기존 바퀴에서 선택하여 맞추기</label>
         <select onchange="onMergeQuickPick(this.value)" style="width:100%; padding:5px 8px; border:1px dashed #94a3b8; border-radius:6px; font-size:11.5px; background:white; color:#334155;">
           <option value="">-- 기존 팀 바퀴 목록에서 선택 --</option>
           ${quickOptions}
@@ -9774,6 +10998,24 @@ async function deleteBugReportAction(reportId) {
    - 배너 버전(id) 변경 시 기존 7일 안보기와 무관하게 새 공지 즉시 노출
    ========================================================================== */
 const UPDATES = [
+  {
+    id: 'v2.2.1',
+    date: '2026-12-24',
+    changes: [
+      '선수·지도자 주요 메뉴 탭 및 제목의 불필요한 이모티콘을 정리해 깔끔한 텍스트 인터페이스로 정돈',
+      '분기별 PDF 리포트 출력 오류 수정 및 대시보드/알림 문자열 보안·안정성 점검',
+      'AI 종합 평가 데이터 접근 범위 보강 및 서버/클라이언트 중복 로직 정리'
+    ]
+  },
+  {
+    id: 'v2.2.0',
+    date: '2026-12-24',
+    changes: [
+      '주기화 일지·경기 평가 데이터 기반 AI 종합 평가 · 방향성 · 목표 설정 기능 추가 (지도자 검토 및 수정 후 선수 목표 반영)',
+      '전체 대시보드 선수별 AI 종합 평가 바로가기 및 선수 상세 4번째 탭(AI 종합 평가) 배치',
+      '선수 화면에서 지도자가 반영한 방향성과 추천 목표 1클릭 일지·경기 IDP 적용 지원'
+    ]
+  },
   {
     id: 'v2.1.3',
     date: '2026-12-22',

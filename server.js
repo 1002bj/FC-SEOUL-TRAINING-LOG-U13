@@ -19,6 +19,7 @@ import {
   limit,
   setLogLevel
 } from 'firebase/firestore';
+import { GoogleGenAI } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -122,11 +123,25 @@ const serverCache = {
   diaries: {},
   matchEvaluations: {},
   bugReports: {},
+  aiEvaluations: {},
   files: {},
   lastGetAllAt: 0,
   lastListUsersAt: 0,
   gasSeeded: false
 };
+
+let geminiClient = null;
+function getGeminiClient() {
+  const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) return null;
+  if (!geminiClient) {
+    geminiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+    });
+  }
+  return geminiClient;
+}
 
 function sanitizeFileId(fileId) {
   return String(fileId || '').replace(/[^a-zA-Z0-9_.-]/g, '_');
@@ -198,6 +213,7 @@ function loadServerCacheFromDisk() {
           if (parsed.diaries) serverCache.diaries = { ...serverCache.diaries, ...parsed.diaries };
           if (parsed.matchEvaluations) serverCache.matchEvaluations = { ...serverCache.matchEvaluations, ...parsed.matchEvaluations };
           if (parsed.bugReports) serverCache.bugReports = { ...serverCache.bugReports, ...parsed.bugReports };
+          if (parsed.aiEvaluations) serverCache.aiEvaluations = { ...serverCache.aiEvaluations, ...parsed.aiEvaluations };
         }
       }
     } catch (e) {
@@ -234,6 +250,7 @@ function persistServerCacheToDisk() {
         diaries: serverCache.diaries,
         matchEvaluations: serverCache.matchEvaluations,
         bugReports: serverCache.bugReports,
+        aiEvaluations: serverCache.aiEvaluations,
         savedAt: new Date().toISOString()
       };
       const serialized = JSON.stringify(payload);
@@ -679,6 +696,316 @@ function requireAdminSession(req, res) {
   return session;
 }
 
+function requireCoachSession(req, res) {
+  const session = getAuthenticatedSession(req);
+  if (!session || (session.user.role !== 'coach' && session.user.isAdmin !== true)) {
+    res.json({
+      ok: false,
+      code: 'AUTH_REQUIRED',
+      error: '지도자 본인 확인이 필요합니다. 비밀번호를 다시 확인해주세요.'
+    });
+    return null;
+  }
+  return session;
+}
+
+function normalizeAiRecommendedGoals(rawGoals) {
+  const g = rawGoals && typeof rawGoals === 'object' ? rawGoals : {};
+  const cycleType = ['pass', 'touch', 'dribble'].includes(g.cycleType) ? g.cycleType : 'pass';
+  const rawTargets = Array.isArray(g.weeklyTargets)
+    ? g.weeklyTargets.map(v => String(v || '').trim())
+    : [];
+  return {
+    cycleType,
+    weekLabel: String(g.weekLabel || '다음 바퀴 집중 목표').trim() || '다음 바퀴 집중 목표',
+    weeklyTargets: [0, 1, 2, 3, 4].map(i => rawTargets[i] || ''),
+    matchIdpGoal: String(g.matchIdpGoal || '').trim()
+  };
+}
+
+function sortAiEvaluationsDesc(list) {
+  return [...(list || [])].sort(
+    (a, b) => new Date(b?.updatedAt || b?.publishedAt || b?.generatedAt || 0) - new Date(a?.updatedAt || a?.publishedAt || a?.generatedAt || 0)
+  );
+}
+
+const CYCLE_META = {
+  pass: {
+    title: '패스 주기화',
+    categories: [
+      '1주차. 상황인지 후 패스 연결',
+      '2주차. 볼 소유를 위한 패스선택',
+      '3주차. 공격적인 패스선택,움직임 (전진)',
+      '4주차. 전진하기 위한 도전적인 패스,움직임(전진)',
+      '5주차. 공수전환 시도 & 협력수비'
+    ]
+  },
+  touch: {
+    title: '터치 주기화',
+    categories: [
+      '1주차. 목적이 있는 터치 (공간,수비위치) 넓이',
+      '2주차. 상황인지 볼소유를 위한 (소유) 터치',
+      '3주차. 터치의 방향성 (공격적) (전진)',
+      '4주차. 득점을 위한 터치 (터치)',
+      '5주차. 1대1,2대2 수비'
+    ]
+  },
+  dribble: {
+    title: '드리블 주기화',
+    categories: [
+      '1주차. 상황인지 + 속도변화 (소유)',
+      '2주차. 볼소유를 위한 드리블 (소유)',
+      '3주차. 도전적인 드리블 + 슈팅 (전진)',
+      '4주차. 전진적인 드리블 + 득점 (전진)',
+      '5주차. 2대2, 3대2 수비'
+    ]
+  }
+};
+
+function aggregatePlayerTrainingAndMatchData(playerId, periodKey = '4w') {
+  const validPeriod = periodKey === '8w' ? '8w' : (periodKey === 'all' ? 'all' : '4w');
+  const periodLabel = validPeriod === '8w' ? '최근 8주' : (validPeriod === 'all' ? '전체 기록' : '최근 4주');
+  const daysBack = validPeriod === '8w' ? 56 : (validPeriod === '4w' ? 28 : 0);
+  const cutoffDate = daysBack > 0 ? formatDateKST(new Date(Date.now() - daysBack * 86400000)) : '';
+
+  const user = serverCache.users[playerId] || { id: playerId, name: playerId, cohort: '', position: '', memo: '' };
+  const playerEntries = Object.values(serverCache.entries)
+    .filter(e => {
+      if (!e || e.playerId !== playerId) return false;
+      const d = formatDateKST(e.weekStartDate || '');
+      if (cutoffDate && d && d < cutoffDate) return false;
+      return true;
+    })
+    .map(e => ({ ...e, weekStartDate: formatDateKST(e.weekStartDate || '') }))
+    .sort((a, b) => String(a.weekStartDate).localeCompare(String(b.weekStartDate)));
+
+  const playerMatches = Object.values(serverCache.matchEvaluations)
+    .filter(m => {
+      if (!m || m.playerId !== playerId) return false;
+      const d = formatDateKST(m.matchDate || '');
+      if (cutoffDate && d && d < cutoffDate) return false;
+      return true;
+    })
+    .map(m => ({ ...m, matchDate: formatDateKST(m.matchDate || '') }))
+    .sort((a, b) => String(b.matchDate || b.createdAt || '').localeCompare(String(a.matchDate || a.createdAt || '')));
+
+  const cycleSummary = {};
+  const unansweredQuestions = [];
+  const coachFeedbacks = [];
+  const playerComments = [];
+
+  for (const type of ['pass', 'touch', 'dribble']) {
+    const meta = CYCLE_META[type];
+    const list = playerEntries.filter(e => (e.type || 'pass') === type);
+    const catTotals = meta.categories.map(() => ({ attSum: 0, sucSum: 0, n: 0 }));
+    let totalAtt = 0;
+    let totalSuc = 0;
+    let entryMetricCount = 0;
+    const rateSeries = [];
+
+    list.forEach(en => {
+      const pScores = Array.isArray(en.playerScores) ? en.playerScores : [];
+      const cScores = Array.isArray(en.coachScores) ? en.coachScores : [];
+      let rowAtt = 0;
+      let rowSuc = 0;
+      let rowN = 0;
+      for (let i = 0; i < 5; i++) {
+        const a = Number(pScores[i]) || 0;
+        const s = Number(cScores[i]) || 0;
+        if (a > 0 || s > 0) {
+          catTotals[i].attSum += a;
+          catTotals[i].sucSum += s;
+          catTotals[i].n += 1;
+          rowAtt += a;
+          rowSuc += s;
+          rowN += 1;
+        }
+      }
+      if (rowN > 0) {
+        totalAtt += rowAtt / rowN;
+        totalSuc += rowSuc / rowN;
+        entryMetricCount += 1;
+        const rate = rowAtt > 0 ? Math.round((rowSuc / rowAtt) * 1000) / 10 : 0;
+        rateSeries.push({ label: en.weekLabel || en.weekStartDate, date: en.weekStartDate, rate });
+      }
+      if (Array.isArray(en.playerQuestions)) {
+        en.playerQuestions.forEach((q, idx) => {
+          const cleanQ = String(q || '').trim();
+          if (cleanQ) {
+            unansweredQuestions.push({
+              date: en.weekStartDate,
+              type: meta.title,
+              week: meta.categories[idx] || `${idx + 1}주차`,
+              question: cleanQ,
+              hasCoachReply: Boolean(String(en.coachFeedback || '').trim())
+            });
+          }
+        });
+      }
+      if (String(en.playerComment || '').trim()) {
+        playerComments.push({ date: en.weekStartDate, type: meta.title, text: String(en.playerComment).trim().slice(0, 200) });
+      }
+      if (String(en.coachFeedback || '').trim()) {
+        coachFeedbacks.push({ date: en.weekStartDate, type: meta.title, text: String(en.coachFeedback).trim().slice(0, 200) });
+      }
+    });
+
+    const avgAttempts = entryMetricCount > 0 ? Math.round((totalAtt / entryMetricCount) * 10) / 10 : 0;
+    const avgSuccesses = entryMetricCount > 0 ? Math.round((totalSuc / entryMetricCount) * 10) / 10 : 0;
+    const successRate = avgAttempts > 0 ? Math.round((avgSuccesses / avgAttempts) * 1000) / 10 : 0;
+
+    const categoryBreakdown = meta.categories.map((catName, idx) => {
+      const t = catTotals[idx];
+      const a = t.n > 0 ? Math.round((t.attSum / t.n) * 10) / 10 : 0;
+      const s = t.n > 0 ? Math.round((t.sucSum / t.n) * 10) / 10 : 0;
+      const r = a > 0 ? Math.round((s / a) * 1000) / 10 : 0;
+      return { week: `${idx + 1}주차`, topic: catName, avgAttempts: a, avgSuccesses: s, successRate: r };
+    });
+
+    cycleSummary[type] = {
+      title: meta.title,
+      entryCount: list.length,
+      avgAttempts,
+      avgSuccesses,
+      successRate,
+      latestLabel: list.length ? (list[list.length - 1].weekLabel || list[list.length - 1].weekStartDate) : '',
+      earliestRate: rateSeries.length ? rateSeries[0].rate : null,
+      latestRate: rateSeries.length ? rateSeries[rateSeries.length - 1].rate : null,
+      categoryBreakdown
+    };
+  }
+
+  let totalPlayTime = 0;
+  let playTimeCount = 0;
+  let matchAttSum = 0;
+  let matchSucSum = 0;
+  const positionCounts = {};
+  const recentMatches = playerMatches.slice(0, 8).map(m => {
+    const pt = m.playingTime !== null && m.playingTime !== undefined && m.playingTime !== '' ? Number(m.playingTime) : null;
+    if (pt !== null && !Number.isNaN(pt)) {
+      totalPlayTime += pt;
+      playTimeCount += 1;
+    }
+    const att = Number(m.attempts) || 0;
+    const suc = Number(m.successes) || 0;
+    matchAttSum += att;
+    matchSucSum += suc;
+    [m.firstHalfPosition, m.secondHalfPosition].forEach(pos => {
+      const clean = String(pos || '').trim();
+      if (clean && clean !== '미출전') {
+        positionCounts[clean] = (positionCounts[clean] || 0) + 1;
+      }
+    });
+    return {
+      matchDate: m.matchDate,
+      opponent: m.opponent || '',
+      playingTime: pt,
+      positions: `${m.firstHalfPosition || '미출전'}/${m.secondHalfPosition || '미출전'}`,
+      periodTopic: m.periodTopic || '',
+      idpGoal: m.idpGoal || '',
+      attempts: att,
+      successes: suc,
+      successRate: att > 0 ? Math.round((suc / att) * 1000) / 10 : 0,
+      playerFeedback: String(m.playerFeedback || '').trim().slice(0, 220),
+      coachFeedback: String(m.coachFeedback || '').trim().slice(0, 220)
+    };
+  });
+  // Include full totals across all period matches beyond slice(0, 8)
+  if (playerMatches.length > 8) {
+    for (let i = 8; i < playerMatches.length; i++) {
+      const m = playerMatches[i];
+      const pt = m.playingTime !== null && m.playingTime !== undefined && m.playingTime !== '' ? Number(m.playingTime) : null;
+      if (pt !== null && !Number.isNaN(pt)) {
+        totalPlayTime += pt;
+        playTimeCount += 1;
+      }
+      matchAttSum += Number(m.attempts) || 0;
+      matchSucSum += Number(m.successes) || 0;
+      [m.firstHalfPosition, m.secondHalfPosition].forEach(pos => {
+        const clean = String(pos || '').trim();
+        if (clean && clean !== '미출전') {
+          positionCounts[clean] = (positionCounts[clean] || 0) + 1;
+        }
+      });
+    }
+  }
+
+  const avgPlayTime = playTimeCount > 0 ? Math.round((totalPlayTime / playTimeCount) * 10) / 10 : 0;
+  const matchSuccessRate = matchAttSum > 0 ? Math.round((matchSucSum / matchAttSum) * 1000) / 10 : 0;
+
+  const recentEntriesDigest = playerEntries.slice(-9).map(en => {
+    const sampleGoals = [];
+    if (en.goals && typeof en.goals === 'object') {
+      for (const day of ['월', '화', '수', '목', '금', '토']) {
+        const arr = en.goals[day];
+        if (Array.isArray(arr)) {
+          arr.forEach((g, idx) => {
+            const clean = String(g || '').trim();
+            if (clean && sampleGoals.length < 6) {
+              sampleGoals.push(`${day}/${idx + 1}주차: ${clean.slice(0, 60)}`);
+            }
+          });
+        }
+      }
+    }
+    return {
+      type: (CYCLE_META[en.type] || {}).title || en.type,
+      weekStartDate: en.weekStartDate,
+      weekLabel: en.weekLabel || '',
+      avgAttempts: en.playerScores ? Math.round((en.playerScores.reduce((a, b) => a + (Number(b) || 0), 0) / 5) * 10) / 10 : 0,
+      avgSuccesses: en.coachScores ? Math.round((en.coachScores.reduce((a, b) => a + (Number(b) || 0), 0) / 5) * 10) / 10 : 0,
+      sampleGoals,
+      playerQuestions: Array.isArray(en.playerQuestions) ? en.playerQuestions.map(q => String(q || '').trim()).filter(Boolean) : [],
+      playerComment: String(en.playerComment || '').trim().slice(0, 200),
+      coachFeedback: String(en.coachFeedback || '').trim().slice(0, 200)
+    };
+  });
+
+  const metricsSnapshot = {
+    periodKey: validPeriod,
+    periodLabel,
+    cutoffDate,
+    totalEntries: playerEntries.length,
+    totalMatches: playerMatches.length,
+    cycles: cycleSummary,
+    matches: {
+      count: playerMatches.length,
+      avgPlayingTime: avgPlayTime,
+      totalAttempts: matchAttSum,
+      totalSuccesses: matchSucSum,
+      successRate: matchSuccessRate,
+      topPositions: Object.entries(positionCounts).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([pos, cnt]) => `${pos}(${cnt}회)`)
+    },
+    questionCount: unansweredQuestions.length,
+    recentQuestions: unansweredQuestions.slice(-5)
+  };
+
+  const promptDigest = {
+    player: {
+      name: user.name || playerId,
+      cohort: String(user.cohort || '2026'),
+      position: String(user.position || user.memo || '미지정')
+    },
+    analysisWindow: { periodKey: validPeriod, periodLabel, cutoffDate: cutoffDate || '전체' },
+    cycleSummary,
+    recentEntries: recentEntriesDigest,
+    matchSummary: metricsSnapshot.matches,
+    recentMatches,
+    recentPlayerComments: playerComments.slice(-5),
+    recentCoachFeedbacks: coachFeedbacks.slice(-5),
+    playerQuestions: unansweredQuestions.slice(-6)
+  };
+
+  return {
+    periodKey: validPeriod,
+    periodLabel,
+    playerName: user.name || playerId,
+    totalRecords: playerEntries.length + playerMatches.length,
+    metricsSnapshot,
+    promptDigest
+  };
+}
+
 function isValidUserId(id) {
   return typeof id === 'string' && /^[a-zA-Z0-9._@-]{2,64}$/.test(id);
 }
@@ -763,6 +1090,14 @@ function migrateUserId(oldId, newId, updatedName) {
       mirrorWriteToFirestore(setDoc(doc(db, 'bugReports', r.id), { userId: finalId, userName: r.userName || '' }, { merge: true }));
     }
   });
+  Object.values(serverCache.aiEvaluations).forEach(ev => {
+    if (!ev || ev.playerId !== oldId) return;
+    ev.playerId = finalId;
+    if (finalName) ev.playerName = finalName;
+    if (ev.evalId) {
+      mirrorWriteToFirestore(setDoc(doc(db, 'aiEvaluations', ev.evalId), { playerId: finalId, playerName: ev.playerName || '' }, { merge: true }));
+    }
+  });
 
   mirrorWriteToFirestore(setDoc(doc(db, 'users', finalId), user, { merge: true }));
   persistServerCacheToDisk();
@@ -813,7 +1148,12 @@ function getAllDataFromServerCache() {
     if (copy.date) copy.date = formatDateKST(copy.date);
     return copy;
   });
-  return { ok: true, users, entries, matches, diaries, _engine: 'pdp-server-db', _unlimited: true };
+  const aiEvaluations = sortAiEvaluationsDesc(
+    Object.values(serverCache.aiEvaluations)
+      .filter(ev => ev && ev.evalId)
+      .map(ev => ({ ...ev }))
+  );
+  return { ok: true, users, entries, matches, diaries, aiEvaluations, _engine: 'pdp-server-db', _unlimited: true };
 }
 
 // Main API Handler for Dedicated Unlimited Server DB Engine (/api/pdp/* & /api)
@@ -1208,6 +1548,9 @@ async function handleApiRequest(req, res) {
           Object.keys(serverCache.matchEvaluations).forEach(k => {
             if (serverCache.matchEvaluations[k]?.playerId === targetId) delete serverCache.matchEvaluations[k];
           });
+          Object.keys(serverCache.aiEvaluations).forEach(k => {
+            if (serverCache.aiEvaluations[k]?.playerId === targetId) delete serverCache.aiEvaluations[k];
+          });
         }
         persistServerCacheToDisk();
 
@@ -1225,6 +1568,9 @@ async function handleApiRequest(req, res) {
                 const mq = query(collection(db, 'matchEvaluations'), where('playerId', '==', targetId));
                 const mSnap = await fsOp(getDocs(mq));
                 await Promise.all(mSnap.docs.map(d => fsOp(deleteDoc(d.ref))));
+                const aq = query(collection(db, 'aiEvaluations'), where('playerId', '==', targetId));
+                const aSnap = await fsOp(getDocs(aq));
+                await Promise.all(aSnap.docs.map(d => fsOp(deleteDoc(d.ref))));
               }
             } catch (e) {}
           })();
@@ -1954,6 +2300,245 @@ async function handleApiRequest(req, res) {
       case 'getUpdates': {
         const manifest = getServerUpdateManifest();
         return res.json({ ok: true, ...manifest });
+      }
+
+      // 27. AI 종합 평가 생성 (지도자 전용 · 주기화 일지 + 경기 평가만 분석 · 초안 draft 반환)
+      case 'aiGeneratePlayerPlan': {
+        const session = requireCoachSession(req, res);
+        if (!session) return;
+        await ensureServerCacheSeeded();
+
+        const playerId = String(payload.playerId || '').trim();
+        const periodKey = String(payload.periodKey || '4w').trim();
+        if (!playerId || !serverCache.users[playerId]) {
+          return res.json({ ok: false, error: '분석할 선수를 선택해주세요.' });
+        }
+
+        const aggregated = aggregatePlayerTrainingAndMatchData(playerId, periodKey);
+        if (aggregated.totalRecords === 0) {
+          return res.json({
+            ok: false,
+            error: `${aggregated.periodLabel} 구간에 분석할 주기화 일지나 경기 평가가 없습니다. 분석 기간을 "전체 기록"으로 변경하거나 기록 입력 후 다시 시도해주세요.`
+          });
+        }
+
+        const ai = getGeminiClient();
+        if (!ai) {
+          return res.json({
+            ok: false,
+            code: 'AI_KEY_MISSING',
+            error: '서버에 Gemini API 키(GEMINI_API_KEY)가 설정되지 않았습니다. 환경 변수 설정 후 다시 시도하거나 [직접 수동 작성]을 이용해주세요.'
+          });
+        }
+
+        const aiSchema = {
+          type: 'object',
+          properties: {
+            summary: { type: 'string', description: '선수의 주기화 훈련 수치와 경기 평가 지표를 종합한 2~4문장의 핵심 진단 요약' },
+            strengths: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '실제 데이터 수치와 피드백에 근거한 강점 2~4개'
+            },
+            improvements: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '보완이 필요한 부분 2~4개'
+            },
+            direction: { type: 'string', description: '다음 훈련 바퀴 및 경기에서 집중해야 할 구체적인 발전 방향성 (2~3문장)' },
+            recommendedGoals: {
+              type: 'object',
+              properties: {
+                cycleType: { type: 'string', enum: ['pass', 'touch', 'dribble'], description: '다음 바퀴에서 가장 우선 추천하는 주기화 유형' },
+                weekLabel: { type: 'string', description: '추천 다음 바퀴 라벨 (예: 다음 바퀴 집중 목표)' },
+                weeklyTargets: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: '해당 주기화 유형의 1주차~5주차별 구체적 훈련 목표 5개'
+                },
+                matchIdpGoal: { type: 'string', description: '다음 경기 평가에 바로 적용할 IDP 개인 목표 1~2문장' }
+              },
+              required: ['cycleType', 'weekLabel', 'weeklyTargets', 'matchIdpGoal']
+            },
+            coachNote: { type: 'string', description: '지도자가 선수 면담·피드백 시 참고할 질문 답변 포인트 또는 코칭 메모' }
+          },
+          required: ['summary', 'strengths', 'improvements', 'direction', 'recommendedGoals', 'coachNote']
+        };
+
+        const systemInstruction = [
+          '당신은 FC서울 U13 유소년 아카데미 수석 지도자를 보조하는 퍼포먼스 분석가입니다.',
+          '반드시 제공된 JSON 데이터(주기화 훈련 일지: 패스/터치/드리블 주차별 시도·성공 횟수·질문·피드백, 경기 평가: 출전시간·포지션·IDP·성공률·자가/지도자 피드백)에만 근거하여 한국어로 분석하세요.',
+          '포토 일지는 분석 범위에서 제외되었으므로 언급하지 마세요. 데이터에 없는 경기, 수치, 부상, 습관을 지어내지 마세요.',
+          '모든 문장은 U13 유소년 선수와 지도자가 즉시 이해하고 훈련장에 바로 적용할 수 있도록 구체적이고 간결하게 작성하세요.',
+          'recommendedGoals.weeklyTargets는 반드시 5개 요소(1주차~5주차 순서)로 작성하세요.'
+        ].join(' ');
+
+        const userPrompt = [
+          `선수명: ${aggregated.playerName} (${aggregated.periodLabel})`,
+          '아래 훈련·경기 종합 데이터를 분석하여 종합 평가와 다음 주기화/경기 목표 초안을 JSON으로 생성해주세요.',
+          JSON.stringify(aggregated.promptDigest)
+        ].join('\n\n');
+
+        try {
+          const interaction = await ai.interactions.create({
+            model: 'gemini-helium',
+            input: userPrompt,
+            system_instruction: systemInstruction,
+            store: false,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: aiSchema
+            }
+          });
+
+          const rawText = String(interaction?.output_text || '').trim();
+          const cleanedText = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+          const parsed = JSON.parse(cleanedText);
+
+          const recommendedGoals = normalizeAiRecommendedGoals(parsed?.recommendedGoals);
+          const nowIso = new Date().toISOString();
+          const evalId = `aieval_${sanitizeFileId(playerId)}_${Date.now()}`;
+          const record = {
+            evalId,
+            playerId,
+            playerName: aggregated.playerName,
+            periodKey: aggregated.periodKey,
+            periodLabel: aggregated.periodLabel,
+            status: 'draft',
+            summary: String(parsed?.summary || '').trim(),
+            strengths: Array.isArray(parsed?.strengths) ? parsed.strengths.map(s => String(s || '').trim()).filter(Boolean) : [],
+            improvements: Array.isArray(parsed?.improvements) ? parsed.improvements.map(s => String(s || '').trim()).filter(Boolean) : [],
+            direction: String(parsed?.direction || '').trim(),
+            recommendedGoals,
+            coachNote: String(parsed?.coachNote || '').trim(),
+            metricsSnapshot: aggregated.metricsSnapshot,
+            generatedAt: nowIso,
+            generatedBy: session.user.id,
+            reviewedBy: '',
+            publishedAt: '',
+            updatedAt: nowIso
+          };
+
+          serverCache.aiEvaluations[evalId] = record;
+          persistServerCacheToDisk();
+          mirrorWriteToFirestore(setDoc(doc(db, 'aiEvaluations', evalId), record));
+
+          return res.json({ ok: true, evaluation: record, _engine: 'pdp-server-db' });
+        } catch (aiErr) {
+          console.error('[AI Generate Error]', aiErr);
+          const msg = String(aiErr?.message || aiErr || 'AI 분석 요청 실패');
+          return res.json({
+            ok: false,
+            error: `AI 분석 생성 중 오류가 발생했습니다: ${msg}`
+          });
+        }
+      }
+
+      // 28. AI 종합 평가 목록 조회 (지도자는 draft+published 전체, 선수는 본인 published만)
+      case 'listAiEvaluations': {
+        const session = getAuthenticatedSession(req);
+        const reqUser = session?.user || (payload.requesterId ? serverCache.users[String(payload.requesterId)] : null);
+        const hasCoachRole = session
+          ? (session.user.role === 'coach' || session.user.isAdmin === true)
+          : (payload.requesterRole === 'coach' && reqUser && (reqUser.role === 'coach' || reqUser.isAdmin === true));
+        const isRequesterPlayer = !hasCoachRole;
+        const requestedPlayerId = String(payload.playerId || '').trim();
+        const effectivePlayerId = isRequesterPlayer
+          ? String(session?.user?.role === 'player' ? session.user.id : (reqUser?.role === 'player' ? reqUser.id : requestedPlayerId)).trim()
+          : requestedPlayerId;
+
+        if (Object.keys(serverCache.aiEvaluations).length === 0 && !circuitBreaker.check()) {
+          try {
+            const snap = await fsOp(getDocs(collection(db, 'aiEvaluations')), 2500);
+            snap.forEach(d => {
+              const item = d.data();
+              if (item && (item.evalId || d.id)) {
+                const eid = item.evalId || d.id;
+                serverCache.aiEvaluations[eid] = { ...item, evalId: eid };
+              }
+            });
+            persistServerCacheToDisk();
+          } catch (e) {}
+        }
+
+        const evaluations = (isRequesterPlayer && !effectivePlayerId)
+          ? []
+          : sortAiEvaluationsDesc(
+              Object.values(serverCache.aiEvaluations).filter(ev => {
+                if (!ev || !ev.evalId) return false;
+                if (effectivePlayerId && ev.playerId !== effectivePlayerId) return false;
+                if (isRequesterPlayer && ev.status !== 'published') return false;
+                if (payload.status && ev.status !== payload.status) return false;
+                return true;
+              })
+            );
+
+        return res.json({ ok: true, evaluations, _engine: 'pdp-server-db' });
+      }
+
+      // 29. AI 종합 평가 초안 저장 및 선수 반영 (지도자 전용)
+      case 'saveAiEvaluation': {
+        const session = requireCoachSession(req, res);
+        if (!session) return;
+
+        const ev = payload.evaluation;
+        if (!ev || !ev.playerId) {
+          return res.json({ ok: false, error: '저장할 평가 대상 선수 정보가 없습니다.' });
+        }
+        const playerId = String(ev.playerId).trim();
+        const playerUser = serverCache.users[playerId];
+        const playerName = String(ev.playerName || playerUser?.name || playerId).trim();
+        const nowIso = new Date().toISOString();
+        const evalId = String(ev.evalId || '').trim() || `aieval_${sanitizeFileId(playerId)}_${Date.now()}`;
+        const existing = serverCache.aiEvaluations[evalId] || {};
+        const nextStatus = ev.status === 'published' ? 'published' : 'draft';
+        const recommendedGoals = normalizeAiRecommendedGoals(ev?.recommendedGoals);
+
+        const record = {
+          evalId,
+          playerId,
+          playerName,
+          periodKey: String(ev.periodKey || existing.periodKey || '4w'),
+          periodLabel: String(ev.periodLabel || existing.periodLabel || '최근 4주'),
+          status: nextStatus,
+          summary: String(ev.summary || '').trim(),
+          strengths: Array.isArray(ev.strengths) ? ev.strengths.map(s => String(s || '').trim()).filter(Boolean) : [],
+          improvements: Array.isArray(ev.improvements) ? ev.improvements.map(s => String(s || '').trim()).filter(Boolean) : [],
+          direction: String(ev.direction || '').trim(),
+          recommendedGoals,
+          coachNote: String(ev.coachNote || '').trim(),
+          metricsSnapshot: ev.metricsSnapshot || existing.metricsSnapshot || aggregatePlayerTrainingAndMatchData(playerId, ev.periodKey || '4w').metricsSnapshot,
+          generatedAt: existing.generatedAt || ev.generatedAt || nowIso,
+          generatedBy: existing.generatedBy || ev.generatedBy || session.user.id,
+          reviewedBy: session.user.id,
+          reviewedByName: session.user.name || session.user.id,
+          publishedAt: nextStatus === 'published' ? (existing.publishedAt || nowIso) : '',
+          updatedAt: nowIso
+        };
+
+        if (!record.summary && !record.direction) {
+          return res.json({ ok: false, error: '종합 진단 또는 방향성을 입력해주세요.' });
+        }
+
+        serverCache.aiEvaluations[evalId] = record;
+        persistServerCacheToDisk();
+        mirrorWriteToFirestore(setDoc(doc(db, 'aiEvaluations', evalId), record, { merge: true }));
+
+        return res.json({ ok: true, evaluation: record, _engine: 'pdp-server-db' });
+      }
+
+      // 30. AI 종합 평가 삭제 (지도자 전용)
+      case 'deleteAiEvaluation': {
+        const session = requireCoachSession(req, res);
+        if (!session) return;
+
+        const evalId = String(payload.evalId || '').trim();
+        if (!evalId) return res.json({ ok: false, error: '삭제할 평가 ID가 필요합니다.' });
+        delete serverCache.aiEvaluations[evalId];
+        persistServerCacheToDisk();
+        mirrorWriteToFirestore(deleteDoc(doc(db, 'aiEvaluations', evalId)));
+        return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
       default:

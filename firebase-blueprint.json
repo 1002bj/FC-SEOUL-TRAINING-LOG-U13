@@ -94,6 +94,32 @@
         "createdAt": { "type": "string", "description": "Submission ISO timestamp" }
       },
       "required": ["id", "userId", "content"]
+    },
+    "AiEvaluation": {
+      "title": "AiEvaluation",
+      "description": "AI-assisted comprehensive evaluation and coach-reviewed player development goals grounded in periodized training logs and match evaluations",
+      "type": "object",
+      "properties": {
+        "evalId": { "type": "string", "description": "Unique evaluation identifier" },
+        "playerId": { "type": "string", "description": "Target player ID" },
+        "playerName": { "type": "string", "description": "Target player name" },
+        "periodKey": { "type": "string", "enum": ["4w", "8w", "all"], "description": "Analysis window" },
+        "periodLabel": { "type": "string", "description": "Human readable analysis period label" },
+        "status": { "type": "string", "enum": ["draft", "published"], "description": "Coach review status" },
+        "summary": { "type": "string", "description": "Overall comprehensive evaluation summary" },
+        "strengths": { "type": "array", "description": "Key observed strengths" },
+        "improvements": { "type": "array", "description": "Key areas for improvement" },
+        "direction": { "type": "string", "description": "Next development direction for the player" },
+        "recommendedGoals": { "type": "object", "description": "Recommended periodized weekly targets and match IDP goal" },
+        "coachNote": { "type": "string", "description": "Additional coach review memo" },
+        "metricsSnapshot": { "type": "object", "description": "Grounded quantitative summary from entries and matches" },
+        "generatedAt": { "type": "string", "description": "AI generation ISO timestamp" },
+        "generatedBy": { "type": "string", "description": "Coach user ID who generated draft" },
+        "reviewedBy": { "type": "string", "description": "Coach user ID who reviewed/published" },
+        "publishedAt": { "type": "string", "description": "Publish ISO timestamp" },
+        "updatedAt": { "type": "string", "description": "Last update ISO timestamp" }
+      },
+      "required": ["evalId", "playerId", "status", "summary", "direction"]
     }
   },
   "firestore": {
@@ -116,6 +142,10 @@
     "/bugReports/{reportId}": {
       "schema": { "$ref": "#/entities/BugReport" },
       "description": "Collection of user bug and issue reports"
+    },
+    "/aiEvaluations/{evalId}": {
+      "schema": { "$ref": "#/entities/AiEvaluation" },
+      "description": "Collection of coach-reviewed AI evaluations and development goals"
     }
   }
 }
