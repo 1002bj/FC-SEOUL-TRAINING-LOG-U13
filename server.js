@@ -143,6 +143,195 @@ function getGeminiClient() {
   return geminiClient;
 }
 
+const aiGenerationJobs = new Map();
+const AI_JOB_TTL_MS = 30 * 60 * 1000;
+
+function cleanupAiGenerationJobs() {
+  const now = Date.now();
+  for (const [jid, job] of aiGenerationJobs.entries()) {
+    if (!job || now - job.createdAt > AI_JOB_TTL_MS) {
+      aiGenerationJobs.delete(jid);
+    }
+  }
+}
+
+async function syncPlayerRecordsFromFirestore(playerId) {
+  if (!playerId || circuitBreaker.check()) return;
+  try {
+    let changed = false;
+    const tasks = [
+      fsOp(getDocs(query(collection(db, 'entries'), where('playerId', '==', playerId))), 2500)
+        .then(snap => {
+          snap.forEach(d => {
+            const item = d.data();
+            if (item && item.playerId) {
+              const eid = item.entryId || d.id;
+              item.entryId = eid;
+              if (item.weekStartDate) item.weekStartDate = formatDateKST(item.weekStartDate);
+              serverCache.entries[eid] = item;
+              changed = true;
+            }
+          });
+        })
+        .catch(() => {}),
+      fsOp(getDocs(query(collection(db, 'matchEvaluations'), where('playerId', '==', playerId))), 2500)
+        .then(snap => {
+          snap.forEach(d => {
+            const item = d.data();
+            if (item && item.playerId) {
+              const mid = item.id || item.matchId || d.id;
+              item.id = mid;
+              item.matchId = mid;
+              if (item.matchDate) item.matchDate = formatDateKST(item.matchDate);
+              serverCache.matchEvaluations[mid] = item;
+              changed = true;
+            }
+          });
+        })
+        .catch(() => {})
+    ];
+    if (!serverCache.users[playerId]) {
+      tasks.push(
+        fsOp(getDoc(doc(db, 'users', playerId)), 2000)
+          .then(snap => {
+            if (snap.exists()) {
+              const u = snap.data();
+              serverCache.users[playerId] = { ...u, id: u.id || playerId };
+              changed = true;
+            }
+          })
+          .catch(() => {})
+      );
+    }
+    await Promise.all(tasks);
+    if (changed) persistServerCacheToDisk();
+  } catch (e) {}
+}
+
+async function executePlayerAiPlanGeneration({ ai, playerId, aggregated, requestedBy }) {
+  const aiSchema = {
+    type: 'object',
+    properties: {
+      summary: { type: 'string', description: '선수의 주기화 훈련 수치와 경기 평가 지표를 종합한 2~4문장의 핵심 진단 요약' },
+      strengths: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '실제 데이터 수치와 피드백에 근거한 강점 2~4개'
+      },
+      improvements: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '보완이 필요한 부분 2~4개'
+      },
+      direction: { type: 'string', description: '다음 훈련 바퀴 및 경기에서 집중해야 할 구체적인 발전 방향성 (2~3문장)' },
+      recommendedGoals: {
+        type: 'object',
+        properties: {
+          cycleType: { type: 'string', enum: ['pass', 'touch', 'dribble'], description: '다음 바퀴에서 가장 우선 추천하는 주기화 유형' },
+          weekLabel: { type: 'string', description: '추천 다음 바퀴 라벨 (예: 다음 바퀴 집중 목표)' },
+          weeklyTargets: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '해당 주기화 유형의 1주차~5주차별 구체적 훈련 목표 5개'
+          },
+          matchIdpGoal: { type: 'string', description: '다음 경기 평가에 바로 적용할 IDP 개인 목표 1~2문장' }
+        },
+        required: ['cycleType', 'weekLabel', 'weeklyTargets', 'matchIdpGoal']
+      },
+      coachNote: { type: 'string', description: '지도자가 선수 면담·피드백 시 참고할 질문 답변 포인트 또는 코칭 메모' }
+    },
+    required: ['summary', 'strengths', 'improvements', 'direction', 'recommendedGoals', 'coachNote']
+  };
+
+  const systemInstruction = [
+    '당신은 FC서울 U13 유소년 아카데미 수석 지도자를 보조하는 퍼포먼스 분석가입니다.',
+    '반드시 제공된 JSON 데이터(주기화 훈련 일지: 패스/터치/드리블 주차별 시도·성공 횟수와 요일별 작성 목표 전체, 훈련 상태[부상/휴식/헬스장], 선수 질문사항 전체, 선수 소감·지도자 피드백 전문, 경기 평가: 출전시간·포지션·주기화 주제·IDP 목표·성공률·자가/지도자 피드백 전문)에만 근거하여 한국어로 분석하세요.',
+    '선택한 기간 내 모든 작성 글(allEntriesWritten, allMatchesWritten)을 빠짐없이 읽고, 수치 변화와 선수가 직접 적은 목표·질문·소감 및 지도자 피드백의 맥락을 함께 연결해 해석하세요.',
+    '포토 일지(diaries)는 분석 범위에서 제외되었으므로 언급하지 마세요. 데이터에 없는 경기, 수치, 부상, 습관을 지어내지 마세요.',
+    '모든 문장은 U13 유소년 선수와 지도자가 즉시 이해하고 훈련장에 바로 적용할 수 있도록 구체적이고 간결하게 작성하세요.',
+    'recommendedGoals.weeklyTargets는 반드시 5개 요소(1주차~5주차 순서)로 작성하세요.'
+  ].join(' ');
+
+  const userPrompt = [
+    `선수명: ${aggregated.playerName} (${aggregated.periodLabel})`,
+    '아래 훈련·경기 수치 및 선택 기간 내 작성된 모든 글 전문을 종합 분석하여 종합 평가와 다음 주기화/경기 목표 초안을 JSON으로 생성해주세요.',
+    JSON.stringify(aggregated.promptDigest)
+  ].join('\n\n');
+
+  try {
+    const interaction = await ai.interactions.create({
+      model: 'gemini-3.5-flash-lite',
+      input: userPrompt,
+      system_instruction: systemInstruction,
+      generation_config: { thinking_level: 'minimal' },
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: aiSchema
+      }
+    });
+
+    let rawText = String(interaction?.output_text || '').trim();
+    if (!rawText && Array.isArray(interaction?.steps)) {
+      rawText = interaction.steps
+        .filter(s => s && s.type === 'model_output')
+        .map(s => (typeof s.text === 'string' ? s.text : ''))
+        .join('')
+        .trim();
+    }
+    const cleanedText = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    const parsed = JSON.parse(cleanedText);
+
+    const recommendedGoals = normalizeAiRecommendedGoals(parsed?.recommendedGoals);
+    const nowIso = new Date().toISOString();
+    const evalId = `aieval_${sanitizeFileId(playerId)}_${Date.now()}`;
+    const record = {
+      evalId,
+      playerId,
+      playerName: aggregated.playerName,
+      periodKey: aggregated.periodKey,
+      periodLabel: aggregated.periodLabel,
+      status: 'draft',
+      summary: String(parsed?.summary || '').trim(),
+      strengths: Array.isArray(parsed?.strengths) ? parsed.strengths.map(s => String(s || '').trim()).filter(Boolean) : [],
+      improvements: Array.isArray(parsed?.improvements) ? parsed.improvements.map(s => String(s || '').trim()).filter(Boolean) : [],
+      direction: String(parsed?.direction || '').trim(),
+      recommendedGoals,
+      coachNote: String(parsed?.coachNote || '').trim(),
+      metricsSnapshot: aggregated.metricsSnapshot,
+      generatedAt: nowIso,
+      generatedBy: requestedBy,
+      reviewedBy: '',
+      publishedAt: '',
+      updatedAt: nowIso
+    };
+
+    serverCache.aiEvaluations[evalId] = record;
+    persistServerCacheToDisk();
+    mirrorWriteToFirestore(setDoc(doc(db, 'aiEvaluations', evalId), record));
+
+    return { ok: true, evaluation: record };
+  } catch (aiErr) {
+    console.error('[AI Generate Error]', aiErr);
+    const rawMsg = String(aiErr?.message || aiErr || 'AI 분석 요청 실패');
+    const lower = rawMsg.toLowerCase();
+    let code = 'AI_GENERATION_FAILED';
+    let friendly = `AI 분석 생성 중 오류가 발생했습니다: ${rawMsg}`;
+    if (lower.includes('api key') || lower.includes('api_key') || lower.includes('unauthenticated')) {
+      code = 'AI_KEY_MISSING';
+      friendly = '서버 Gemini API 키 인증에 실패했습니다. 키 설정을 확인해주세요.';
+    } else if (lower.includes('429') || lower.includes('quota') || lower.includes('rate')) {
+      code = 'AI_RATE_LIMIT';
+      friendly = 'AI 요청 한도(또는 일시적 호출량 제한)에 도달했습니다. 잠시 후 [다시 시도]를 눌러주세요.';
+    } else if (lower.includes('timeout') || lower.includes('abort')) {
+      code = 'AI_TIMEOUT';
+      friendly = 'AI 모델 응답이 지연되어 시간 초과되었습니다. [다시 시도]를 눌러주세요.';
+    }
+    return { ok: false, code, error: friendly };
+  }
+}
+
 function sanitizeFileId(fileId) {
   return String(fileId || '').replace(/[^a-zA-Z0-9_.-]/g, '_');
 }
@@ -2360,22 +2549,26 @@ async function handleApiRequest(req, res) {
         return res.json({ ok: true, ...manifest });
       }
 
-      // 27. AI 종합 평가 생성 (지도자 전용 · 주기화 일지 + 경기 평가만 분석 · 초안 draft 반환)
-      case 'aiGeneratePlayerPlan': {
+      // 27. AI 종합 평가 생성 helpers & async job handlers (지도자 전용 · 주기화 일지 + 경기 평가만 분석)
+      case 'aiStartPlayerPlanJob': {
         const session = requireCoachSession(req, res);
         if (!session) return;
         await ensureServerCacheSeeded();
+        cleanupAiGenerationJobs();
 
         const playerId = String(payload.playerId || '').trim();
         const periodKey = String(payload.periodKey || '4w').trim();
+        await syncPlayerRecordsFromFirestore(playerId);
+
         if (!playerId || !serverCache.users[playerId]) {
-          return res.json({ ok: false, error: '분석할 선수를 선택해주세요.' });
+          return res.json({ ok: false, code: 'PLAYER_NOT_FOUND', error: '분석할 선수를 선택해주세요.' });
         }
 
         const aggregated = aggregatePlayerTrainingAndMatchData(playerId, periodKey);
         if (aggregated.totalRecords === 0) {
           return res.json({
             ok: false,
+            code: 'NO_DATA',
             error: `${aggregated.periodLabel} 구간에 분석할 주기화 일지나 경기 평가가 없습니다. 분석 기간을 "전체 기록"으로 변경하거나 기록 입력 후 다시 시도해주세요.`
           });
         }
@@ -2389,109 +2582,127 @@ async function handleApiRequest(req, res) {
           });
         }
 
-        const aiSchema = {
-          type: 'object',
-          properties: {
-            summary: { type: 'string', description: '선수의 주기화 훈련 수치와 경기 평가 지표를 종합한 2~4문장의 핵심 진단 요약' },
-            strengths: {
-              type: 'array',
-              items: { type: 'string' },
-              description: '실제 데이터 수치와 피드백에 근거한 강점 2~4개'
-            },
-            improvements: {
-              type: 'array',
-              items: { type: 'string' },
-              description: '보완이 필요한 부분 2~4개'
-            },
-            direction: { type: 'string', description: '다음 훈련 바퀴 및 경기에서 집중해야 할 구체적인 발전 방향성 (2~3문장)' },
-            recommendedGoals: {
-              type: 'object',
-              properties: {
-                cycleType: { type: 'string', enum: ['pass', 'touch', 'dribble'], description: '다음 바퀴에서 가장 우선 추천하는 주기화 유형' },
-                weekLabel: { type: 'string', description: '추천 다음 바퀴 라벨 (예: 다음 바퀴 집중 목표)' },
-                weeklyTargets: {
-                  type: 'array',
-                  items: { type: 'string' },
-                  description: '해당 주기화 유형의 1주차~5주차별 구체적 훈련 목표 5개'
-                },
-                matchIdpGoal: { type: 'string', description: '다음 경기 평가에 바로 적용할 IDP 개인 목표 1~2문장' }
-              },
-              required: ['cycleType', 'weekLabel', 'weeklyTargets', 'matchIdpGoal']
-            },
-            coachNote: { type: 'string', description: '지도자가 선수 면담·피드백 시 참고할 질문 답변 포인트 또는 코칭 메모' }
-          },
-          required: ['summary', 'strengths', 'improvements', 'direction', 'recommendedGoals', 'coachNote']
+        const jobId = `aijob_${sanitizeFileId(playerId)}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+        const job = {
+          jobId,
+          playerId,
+          requestedBy: session.user.id,
+          periodKey: aggregated.periodKey,
+          status: 'pending',
+          stage: '주기화 일지·경기 평가 기록을 정리하고 있습니다...',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          evaluation: null,
+          error: '',
+          errorCode: ''
         };
+        aiGenerationJobs.set(jobId, job);
 
-        const systemInstruction = [
-          '당신은 FC서울 U13 유소년 아카데미 수석 지도자를 보조하는 퍼포먼스 분석가입니다.',
-          '반드시 제공된 JSON 데이터(주기화 훈련 일지: 패스/터치/드리블 주차별 시도·성공 횟수와 요일별 작성 목표 전체, 훈련 상태[부상/휴식/헬스장], 선수 질문사항 전체, 선수 소감·지도자 피드백 전문, 경기 평가: 출전시간·포지션·주기화 주제·IDP 목표·성공률·자가/지도자 피드백 전문)에만 근거하여 한국어로 분석하세요.',
-          '선택한 기간 내 모든 작성 글(allEntriesWritten, allMatchesWritten)을 빠짐없이 읽고, 수치 변화와 선수가 직접 적은 목표·질문·소감 및 지도자 피드백의 맥락을 함께 연결해 해석하세요.',
-          '포토 일지(diaries)는 분석 범위에서 제외되었으므로 언급하지 마세요. 데이터에 없는 경기, 수치, 부상, 습관을 지어내지 마세요.',
-          '모든 문장은 U13 유소년 선수와 지도자가 즉시 이해하고 훈련장에 바로 적용할 수 있도록 구체적이고 간결하게 작성하세요.',
-          'recommendedGoals.weeklyTargets는 반드시 5개 요소(1주차~5주차 순서)로 작성하세요.'
-        ].join(' ');
-
-        const userPrompt = [
-          `선수명: ${aggregated.playerName} (${aggregated.periodLabel})`,
-          '아래 훈련·경기 수치 및 선택 기간 내 작성된 모든 글 전문을 종합 분석하여 종합 평가와 다음 주기화/경기 목표 초안을 JSON으로 생성해주세요.',
-          JSON.stringify(aggregated.promptDigest)
-        ].join('\n\n');
-
-        try {
-          const interaction = await ai.interactions.create({
-            model: 'gemini-helium',
-            input: userPrompt,
-            system_instruction: systemInstruction,
-            store: false,
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: aiSchema
-            }
-          });
-
-          const rawText = String(interaction?.output_text || '').trim();
-          const cleanedText = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-          const parsed = JSON.parse(cleanedText);
-
-          const recommendedGoals = normalizeAiRecommendedGoals(parsed?.recommendedGoals);
-          const nowIso = new Date().toISOString();
-          const evalId = `aieval_${sanitizeFileId(playerId)}_${Date.now()}`;
-          const record = {
-            evalId,
+        setImmediate(async () => {
+          job.status = 'running';
+          job.stage = 'AI가 훈련·경기 수치와 작성 글을 종합 분석 중입니다...';
+          job.updatedAt = Date.now();
+          const result = await executePlayerAiPlanGeneration({
+            ai,
             playerId,
-            playerName: aggregated.playerName,
-            periodKey: aggregated.periodKey,
-            periodLabel: aggregated.periodLabel,
-            status: 'draft',
-            summary: String(parsed?.summary || '').trim(),
-            strengths: Array.isArray(parsed?.strengths) ? parsed.strengths.map(s => String(s || '').trim()).filter(Boolean) : [],
-            improvements: Array.isArray(parsed?.improvements) ? parsed.improvements.map(s => String(s || '').trim()).filter(Boolean) : [],
-            direction: String(parsed?.direction || '').trim(),
-            recommendedGoals,
-            coachNote: String(parsed?.coachNote || '').trim(),
-            metricsSnapshot: aggregated.metricsSnapshot,
-            generatedAt: nowIso,
-            generatedBy: session.user.id,
-            reviewedBy: '',
-            publishedAt: '',
-            updatedAt: nowIso
-          };
+            aggregated,
+            requestedBy: session.user.id
+          });
+          job.updatedAt = Date.now();
+          if (result.ok && result.evaluation) {
+            job.status = 'completed';
+            job.stage = '분석 완료';
+            job.evaluation = result.evaluation;
+          } else {
+            job.status = 'failed';
+            job.stage = '분석 실패';
+            job.error = result.error || 'AI 분석 생성에 실패했습니다.';
+            job.errorCode = result.code || 'AI_GENERATION_FAILED';
+          }
+        });
 
-          serverCache.aiEvaluations[evalId] = record;
-          persistServerCacheToDisk();
-          mirrorWriteToFirestore(setDoc(doc(db, 'aiEvaluations', evalId), record));
+        return res.json({
+          ok: true,
+          jobId,
+          status: job.status,
+          stage: job.stage,
+          _engine: 'pdp-server-db'
+        });
+      }
 
-          return res.json({ ok: true, evaluation: record, _engine: 'pdp-server-db' });
-        } catch (aiErr) {
-          console.error('[AI Generate Error]', aiErr);
-          const msg = String(aiErr?.message || aiErr || 'AI 분석 요청 실패');
+      case 'aiGetPlayerPlanJobStatus': {
+        const session = requireCoachSession(req, res);
+        if (!session) return;
+        cleanupAiGenerationJobs();
+
+        const jobId = String(payload.jobId || '').trim();
+        const job = aiGenerationJobs.get(jobId);
+        if (!job) {
           return res.json({
             ok: false,
-            error: `AI 분석 생성 중 오류가 발생했습니다: ${msg}`
+            code: 'JOB_NOT_FOUND',
+            error: '진행 중인 분석 작업을 찾을 수 없거나 만료되었습니다. [다시 시도]를 눌러주세요.'
           });
         }
+        if (job.requestedBy !== session.user.id && session.user.isAdmin !== true) {
+          return res.json({
+            ok: false,
+            code: 'AUTH_REQUIRED',
+            error: '해당 분석 작업에 접근할 권한이 없습니다.'
+          });
+        }
+
+        return res.json({
+          ok: true,
+          jobId: job.jobId,
+          status: job.status,
+          stage: job.stage,
+          evaluation: job.evaluation || null,
+          error: job.error || '',
+          errorCode: job.errorCode || '',
+          elapsedMs: Date.now() - job.createdAt,
+          _engine: 'pdp-server-db'
+        });
+      }
+
+      case 'aiGeneratePlayerPlan': {
+        const session = requireCoachSession(req, res);
+        if (!session) return;
+        await ensureServerCacheSeeded();
+
+        const playerId = String(payload.playerId || '').trim();
+        const periodKey = String(payload.periodKey || '4w').trim();
+        await syncPlayerRecordsFromFirestore(playerId);
+
+        if (!playerId || !serverCache.users[playerId]) {
+          return res.json({ ok: false, code: 'PLAYER_NOT_FOUND', error: '분석할 선수를 선택해주세요.' });
+        }
+
+        const aggregated = aggregatePlayerTrainingAndMatchData(playerId, periodKey);
+        if (aggregated.totalRecords === 0) {
+          return res.json({
+            ok: false,
+            code: 'NO_DATA',
+            error: `${aggregated.periodLabel} 구간에 분석할 주기화 일지나 경기 평가가 없습니다. 분석 기간을 "전체 기록"으로 변경하거나 기록 입력 후 다시 시도해주세요.`
+          });
+        }
+
+        const ai = getGeminiClient();
+        if (!ai) {
+          return res.json({
+            ok: false,
+            code: 'AI_KEY_MISSING',
+            error: '서버에 Gemini API 키(GEMINI_API_KEY)가 설정되지 않았습니다. 환경 변수 설정 후 다시 시도하거나 [직접 수동 작성]을 이용해주세요.'
+          });
+        }
+
+        const result = await executePlayerAiPlanGeneration({
+          ai,
+          playerId,
+          aggregated,
+          requestedBy: session.user.id
+        });
+        return res.json(result.ok ? { ...result, _engine: 'pdp-server-db' } : result);
       }
 
       // 28. AI 종합 평가 목록 조회 (지도자는 draft+published 전체, 선수는 본인 published만)

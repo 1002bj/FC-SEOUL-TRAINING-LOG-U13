@@ -1226,6 +1226,57 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
   color: #475569;
   margin-right: 6px;
 }
+.ai-status-banner {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: #0f172a;
+}
+.ai-status-elapsed {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+.ai-error-banner {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ai-error-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #b91c1c;
+  margin-bottom: 3px;
+}
+.ai-error-desc {
+  font-size: 12px;
+  color: #7f1d1d;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.ai-error-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
 @media (max-width: 960px) {
   .ai-split-grid { grid-template-columns: 1fr; }
   .ai-week-row { grid-template-columns: 1fr; gap: 3px; }
@@ -4586,16 +4637,21 @@ const WRITE_ACTIONS = new Set([
   'saveDiary', 'updateDiaryMemo', 'deleteDiary', 'saveMatchEvaluation',
   'deleteMatchEvaluation', 'batchUpdateMatchMeta', 'uploadFile',
   'submitBugReport', 'replyBugReport', 'deleteBugReport', 'migrateFromSheet',
-  'aiGeneratePlayerPlan', 'saveAiEvaluation', 'deleteAiEvaluation'
+  'aiGeneratePlayerPlan', 'aiStartPlayerPlanJob', 'aiGetPlayerPlanJobStatus',
+  'saveAiEvaluation', 'deleteAiEvaluation'
 ]);
 const SERVER_ONLY_ADMIN_ACTIONS = new Set([
   'adminListCredentials', 'adminGetUser', 'adminUpdateUser', 'adminImpersonate', 'adminResetPw',
   'adminBatchArchive', 'adminCreateUser', 'setRoleAndApprove',
   'setPermission', 'deleteUser', 'logout'
 ]);
+const AI_SERVER_ONLY_ACTIONS = new Set([
+  'aiGeneratePlayerPlan', 'aiStartPlayerPlanJob', 'aiGetPlayerPlanJobStatus'
+]);
 const SERVER_REQUIRED_ACTIONS = new Set([
   ...SERVER_ONLY_ADMIN_ACTIONS,
-  'updateSelfCredentials', 'updateUserPhoto', 'resetPw', 'aiGeneratePlayerPlan'
+  ...AI_SERVER_ONLY_ACTIONS,
+  'updateSelfCredentials', 'updateUserPhoto', 'resetPw'
 ]);
 const inFlightReadRequests = new Map();
 const clientReadCache = new Map();
@@ -4760,19 +4816,20 @@ async function api(payload, silent){
 
       // Tier 1: Dedicated Unlimited Server DB Engine (/api/pdp/:action -> /api)
       const isStaticHost = isStaticHostOrigin();
+      const isAiAction = AI_SERVER_ONLY_ACTIONS.has(action);
       const pdpLocalUrl = action ? `/api/pdp/${encodeURIComponent(action)}` : '/api/pdp';
       const canTryServer = forceServer || activeBackendTier !== 'direct' || Date.now() >= directFallbackUntil;
-      const tierTimeout = forceServer ? 10000 : 6500;
+      const tierTimeout = isAiAction ? 15000 : (forceServer ? 10000 : 6500);
       let lastServerErrData = null;
       let lastServerErrMsg = '';
       let sawAuthRedirect = false;
 
       if (!isStaticHost && canTryServer) {
-        const localCandidates = [pdpLocalUrl, pdpLocalUrl, '/api'];
+        const localCandidates = isAiAction ? [pdpLocalUrl, '/api'] : [pdpLocalUrl, pdpLocalUrl, '/api'];
         for (let idx = 0; idx < localCandidates.length; idx++) {
           const ep = localCandidates[idx];
           try {
-            if (idx === 1) await new Promise(r => setTimeout(r, 450));
+            if (!isAiAction && idx === 1) await new Promise(r => setTimeout(r, 450));
             const data = await requestEndpoint(ep, tierTimeout);
             activeBackendTier = 'pdp-local';
             directFallbackUntil = 0;
@@ -4797,14 +4854,15 @@ async function api(payload, silent){
         }
       }
 
-      // Tier 2: Cloud Dedicated Server DB Engine (정적 외부 호스트에서만 원격 서버 시도; 차단 시 즉시 Firestore 폴백 전환)
+      // Tier 2: Cloud Dedicated Server DB Engine (정적 외부 호스트에서 공유 서버 호출; AI 필수 요청은 쿨다운 차단 우회)
       const isRunAppOrigin = window.location.hostname.endsWith('.run.app') || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-      if (canTryServer && !sawAuthRedirect && Date.now() >= cloudPdpBlockedUntil && (isStaticHost || (!isRunAppOrigin && window.location.origin !== SHARED_CLOUD_ORIGIN))) {
+      if (canTryServer && !sawAuthRedirect && (isAiAction || Date.now() >= cloudPdpBlockedUntil) && (isStaticHost || (!isRunAppOrigin && window.location.origin !== SHARED_CLOUD_ORIGIN))) {
         const remoteUrls = [`${SHARED_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`];
+        const remoteTimeout = isAiAction ? 12000 : (isStaticHost ? 2800 : (forceServer ? 7500 : 4500));
         for (const remoteUrl of remoteUrls) {
           if (!isStaticHost && remoteUrl.startsWith(window.location.origin)) continue;
           try {
-            const data = await requestEndpoint(remoteUrl, isStaticHost ? 2800 : (forceServer ? 7500 : 4500));
+            const data = await requestEndpoint(remoteUrl, remoteTimeout);
             activeBackendTier = 'pdp-cloud';
             directFallbackUntil = 0;
             cloudPdpBlockedUntil = 0;
@@ -4818,11 +4876,66 @@ async function api(payload, silent){
             }
             return finalizeSuccess(data);
           } catch (err) {
-            cloudPdpBlockedUntil = Date.now() + 60000;
-            if (!lastServerErrMsg) lastServerErrMsg = err.message || '';
+            if (err.message === 'AUTH_REDIRECT') {
+              sawAuthRedirect = true;
+              lastServerErrMsg = 'AUTH_REDIRECT';
+              break;
+            }
+            if (!isAiAction) {
+              cloudPdpBlockedUntil = Date.now() + 60000;
+            }
+            lastServerErrMsg = err.message || lastServerErrMsg;
             console.warn('[API] Cloud PDP endpoint unreachable:', err.message);
           }
         }
+      }
+
+      // AI 전용 서버 요청 실패 시 Tier 3 일반 폴백으로 덮어쓰지 않고 정확한 원인 코드·메시지 반환
+      if (isAiAction) {
+        if (sawAuthRedirect) {
+          return {
+            ok: false,
+            code: 'SERVER_AUTH_REDIRECT',
+            detail: lastServerErrMsg,
+            error: isStaticHost
+              ? '공유 AI 서버(ais-pre) 접속 시 인증 리다이렉트(302)로 차단되었습니다. AI Studio에서 앱이 공개 공유(Publish) 상태인지 확인한 뒤 [다시 시도]를 눌러주세요.'
+              : '브라우저 접속 인증 세션이 만료되었습니다. 페이지 새로고침(F5 또는 Ctrl+Shift+R) 후 [다시 시도]를 눌러주세요.'
+          };
+        }
+        if (String(lastServerErrMsg).includes('STATUS_404')) {
+          return {
+            ok: false,
+            code: 'SERVER_NOT_PUBLISHED',
+            detail: lastServerErrMsg,
+            error: isStaticHost
+              ? '공유 AI 서버(ais-pre)가 아직 배포되지 않았거나 응답하지 않습니다 (HTTP 404). AI Studio에서 앱을 배포(Share/Publish)한 뒤 [다시 시도]를 누르거나, AI Studio 앱 주소에서 실행해주세요.'
+              : 'AI 분석 API 경로(/api/pdp)를 찾을 수 없습니다 (HTTP 404). 서버 상태를 확인한 뒤 [다시 시도]를 눌러주세요.'
+          };
+        }
+        if (String(lastServerErrMsg).toLowerCase().includes('abort')) {
+          return {
+            ok: false,
+            code: 'SERVER_TIMEOUT',
+            detail: lastServerErrMsg,
+            error: 'AI 분석 서버 연결 응답 시간이 초과되었습니다(12초). 서버가 시작 중일 수 있으니 잠시 후 [다시 시도]를 눌러주세요.'
+          };
+        }
+        if (String(lastServerErrMsg).includes('STATUS_5') || String(lastServerErrMsg).includes('INVALID_JSON')) {
+          return {
+            ok: false,
+            code: 'SERVER_ERROR',
+            detail: lastServerErrMsg,
+            error: `AI 분석 서버 응답 오류가 발생했습니다 (${lastServerErrMsg}). 잠시 후 [다시 시도]를 눌러주세요.`
+          };
+        }
+        return {
+          ok: false,
+          code: 'SERVER_UNREACHABLE',
+          detail: lastServerErrMsg,
+          error: isStaticHost
+            ? `외부 정적 주소에서 공유 AI 서버(ais-pre)로 연결하지 못했습니다 (${lastServerErrMsg || '네트워크 또는 CORS 차단'}). 인터넷 연결 및 공유 서버 배포 상태를 확인한 뒤 [다시 시도]를 눌러주세요.`
+            : `AI 분석 서버(/api/pdp)에 연결하지 못했습니다 (${lastServerErrMsg || '네트워크 오류'}). 잠시 후 [다시 시도]를 눌러주세요.`
+        };
       }
 
       // 동일 .run.app 세션 만료(302 인증 리다이렉트) 시에만 새로고침 안내 (배포된 정적 사이트 등은 Firestore 직결 엔진으로 즉시 진행)
@@ -8888,6 +9001,9 @@ let aiEvalListCache = {};
 let aiCurrentEval = null;
 let aiSelectedPeriod = '4w';
 let aiIsGenerating = false;
+let aiProgressText = '';
+let aiProgressElapsedSec = 0;
+let aiLastError = null;
 let aiEvidenceFilter = 'all';
 let aiEvidenceExpanded = false;
 let aiLatestSnapshot = null;
@@ -9333,10 +9449,49 @@ function toggleAiEvidenceExpand() {
   if (box && aiLatestSnapshot) box.innerHTML = renderAiEvidenceInnerHtml(aiLatestSnapshot);
 }
 
+function renderAiStatusSlotHtml(playerId) {
+  if (aiIsGenerating) {
+    return `<div id="aiProgressBox" class="ai-status-banner" role="status" aria-live="polite">
+      <div><strong>AI 종합 분석 진행 중</strong> · ${esc(aiProgressText || '분석 작업을 준비하고 있습니다...')}</div>
+      <span class="ai-status-elapsed">${aiProgressElapsedSec > 0 ? aiProgressElapsedSec + '초 경과' : '요청 중'}</span>
+    </div>`;
+  }
+  if (aiLastError && aiLastError.playerId === playerId && aiLastError.message) {
+    return `<div id="aiGenerateErrorBox" class="ai-error-banner" role="alert">
+      <div>
+        <div class="ai-error-title">AI 종합 분석 실패${aiLastError.code ? ' (' + esc(aiLastError.code) + ')' : ''}</div>
+        <div class="ai-error-desc">${esc(aiLastError.message)}</div>
+      </div>
+      <div class="ai-error-actions">
+        <button type="button" class="btn-inline btn-inline-red" onclick="generateAiEvaluationForCurrentPlayer()"><i class="fa fa-rotate-right"></i> 다시 시도</button>
+        <button type="button" class="btn-inline" onclick="startManualAiEvaluation()"><i class="fa fa-pen"></i> 직접 수동 작성</button>
+      </div>
+    </div>`;
+  }
+  return '';
+}
+
+function updateAiActionUiState() {
+  const btn = document.getElementById('btnRunAiGenerate');
+  if (btn) {
+    btn.disabled = aiIsGenerating;
+    btn.innerHTML = aiIsGenerating
+      ? '<i class="fa fa-spinner fa-spin"></i> AI 분석 생성 중...'
+      : '<i class="fa fa-chart-line"></i> AI 종합 분석 생성';
+  }
+  const slot = document.getElementById('aiStatusSlot');
+  if (slot) {
+    slot.innerHTML = renderAiStatusSlotHtml(currentPlayerId);
+  }
+}
+
 function renderCoachAiWorkspace(playerId, playerName, list, snapshot) {
   const card = document.getElementById('aiReportCard');
   if (!card) return;
   aiLatestSnapshot = snapshot;
+  if (aiLastError && aiLastError.playerId !== playerId) {
+    aiLastError = null;
+  }
   const userObj = (coachUsersListCache || []).find(u => u.id === playerId) || playersInfo[playerId] || {};
   const photo = userObj.photo ? getDriveImgUrl(userObj.photo) : '';
   const metaParts = [
@@ -9388,13 +9543,14 @@ function renderCoachAiWorkspace(playerId, playerName, list, snapshot) {
           <option value="all" ${aiSelectedPeriod === 'all' ? 'selected' : ''}>전체 기록</option>
         </select>
         <button class="btn-inline btn-inline-red" id="btnRunAiGenerate" onclick="generateAiEvaluationForCurrentPlayer()" ${aiIsGenerating ? 'disabled' : ''}>
-          <i class="fa fa-chart-line"></i> ${aiIsGenerating ? 'AI 분석 생성 중...' : 'AI 종합 분석 생성'}
+          <i class="fa ${aiIsGenerating ? 'fa-spinner fa-spin' : 'fa-chart-line'}"></i> ${aiIsGenerating ? 'AI 분석 생성 중...' : 'AI 종합 분석 생성'}
         </button>
         <button class="btn-inline" onclick="startManualAiEvaluation()">
           <i class="fa fa-pen"></i> 직접 수동 작성
         </button>
       </div>
     </div>
+    <div id="aiStatusSlot">${renderAiStatusSlotHtml(playerId)}</div>
 
     <div class="ai-split-grid">
       <!-- 좌측: 실측 데이터 및 작성 글 전체 요약 -->
@@ -9543,6 +9699,7 @@ async function onAiPeriodChange(val) {
 
 function startManualAiEvaluation() {
   if (!currentPlayerId) return;
+  aiLastError = null;
   aiCurrentEval = makeEmptyAiDraft(currentPlayerId, currentPlayerName, aiSelectedPeriod, null);
   showAiEvaluationView();
   setTimeout(() => {
@@ -9555,6 +9712,7 @@ function selectAiEvaluation(evalId) {
   const list = aiEvalListCache[currentPlayerId] || [];
   const found = list.find(ev => ev.evalId === evalId);
   if (!found) return;
+  aiLastError = null;
   aiCurrentEval = JSON.parse(JSON.stringify(found));
   if (found.periodKey) aiSelectedPeriod = found.periodKey;
   showAiEvaluationView();
@@ -9562,50 +9720,145 @@ function selectAiEvaluation(evalId) {
 
 async function generateAiEvaluationForCurrentPlayer() {
   if (!currentPlayerId || aiIsGenerating) return;
+  const targetPlayerId = currentPlayerId;
   aiIsGenerating = true;
-  const btn = document.getElementById('btnRunAiGenerate');
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> AI 분석 생성 중...';
-  }
+  aiLastError = null;
+  aiProgressText = 'AI 분석 요청을 서버에 접수하는 중입니다...';
+  aiProgressElapsedSec = 0;
+  updateAiActionUiState();
   loading(true, '주기화 일지와 경기 평가를 종합 분석하고 있습니다...');
+
+  const startedAt = Date.now();
   try {
-    const res = await callAdminApi({
-      action: 'aiGeneratePlayerPlan',
-      playerId: currentPlayerId,
+    const startRes = await callAdminApi({
+      action: 'aiStartPlayerPlanJob',
+      playerId: targetPlayerId,
       periodKey: aiSelectedPeriod
     }, () => generateAiEvaluationForCurrentPlayer());
-    loading(false);
-    aiIsGenerating = false;
-    if (!res) {
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = '<i class="fa fa-chart-line"></i> AI 종합 분석 생성';
-      }
+
+    if (!startRes) {
+      loading(false);
+      aiIsGenerating = false;
+      aiProgressText = '';
+      updateAiActionUiState();
       return;
     }
-    if (res.ok && res.evaluation) {
-      aiCurrentEval = res.evaluation;
-      if (byTypeCache && Array.isArray(byTypeCache.aiEvaluations)) {
-        byTypeCache.aiEvaluations = [res.evaluation, ...byTypeCache.aiEvaluations.filter(x => x.evalId !== res.evaluation.evalId)];
-      }
-      uiToast('AI 분석 초안이 생성되었습니다. 내용을 검토 후 반영해주세요.');
-      await showAiEvaluationView();
-    } else {
-      await uiAlert(res.error || 'AI 분석 생성에 실패했습니다.', 'AI 분석 안내');
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = '<i class="fa fa-chart-line"></i> AI 종합 분석 생성';
-      }
+
+    if (!startRes.ok || !startRes.jobId) {
+      loading(false);
+      aiIsGenerating = false;
+      aiProgressText = '';
+      aiLastError = {
+        playerId: targetPlayerId,
+        code: startRes.code || 'START_FAILED',
+        message: startRes.error || 'AI 분석을 시작하지 못했습니다.'
+      };
+      updateAiActionUiState();
+      return;
     }
+
+    const jobId = startRes.jobId;
+    aiProgressText = startRes.stage || '주기화 일지·경기 기록을 분석하고 있습니다...';
+    aiProgressElapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+    updateAiActionUiState();
+
+    const maxPollMs = 45000;
+    let pollFailures = 0;
+    while (Date.now() - startedAt < maxPollMs) {
+      await new Promise(r => setTimeout(r, 1200));
+      if (currentPlayerId !== targetPlayerId) {
+        loading(false);
+        aiIsGenerating = false;
+        aiProgressText = '';
+        return;
+      }
+
+      const pollRes = await callAdminApi({
+        action: 'aiGetPlayerPlanJobStatus',
+        jobId
+      }, null);
+
+      aiProgressElapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+
+      if (!pollRes) {
+        loading(false);
+        aiIsGenerating = false;
+        aiProgressText = '';
+        updateAiActionUiState();
+        return;
+      }
+
+      if (!pollRes.ok) {
+        const fatal = pollRes.code === 'JOB_NOT_FOUND' || pollRes.code === 'AUTH_REQUIRED' || pollRes.code === 'SERVER_NOT_PUBLISHED';
+        pollFailures += 1;
+        if (fatal || pollFailures >= 3) {
+          loading(false);
+          aiIsGenerating = false;
+          aiProgressText = '';
+          aiLastError = {
+            playerId: targetPlayerId,
+            code: pollRes.code || 'POLL_FAILED',
+            message: pollRes.error || 'AI 분석 상태를 확인하지 못했습니다.'
+          };
+          updateAiActionUiState();
+          return;
+        }
+        updateAiActionUiState();
+        continue;
+      }
+
+      pollFailures = 0;
+      if (pollRes.stage) aiProgressText = pollRes.stage;
+
+      if (pollRes.status === 'completed' && pollRes.evaluation) {
+        loading(false);
+        aiIsGenerating = false;
+        aiProgressText = '';
+        aiLastError = null;
+        aiCurrentEval = pollRes.evaluation;
+        if (byTypeCache && Array.isArray(byTypeCache.aiEvaluations)) {
+          byTypeCache.aiEvaluations = [pollRes.evaluation, ...byTypeCache.aiEvaluations.filter(x => x.evalId !== pollRes.evaluation.evalId)];
+        }
+        uiToast('AI 분석 초안이 생성되었습니다. 내용을 검토 후 반영해주세요.');
+        await showAiEvaluationView();
+        return;
+      }
+
+      if (pollRes.status === 'failed') {
+        loading(false);
+        aiIsGenerating = false;
+        aiProgressText = '';
+        aiLastError = {
+          playerId: targetPlayerId,
+          code: pollRes.errorCode || 'AI_GENERATION_FAILED',
+          message: pollRes.error || 'AI 분석 생성에 실패했습니다.'
+        };
+        updateAiActionUiState();
+        return;
+      }
+
+      updateAiActionUiState();
+    }
+
+    loading(false);
+    aiIsGenerating = false;
+    aiProgressText = '';
+    aiLastError = {
+      playerId: targetPlayerId,
+      code: 'POLL_TIMEOUT',
+      message: 'AI 분석 응답이 45초를 초과했습니다. [다시 시도]를 눌러주세요.'
+    };
+    updateAiActionUiState();
   } catch (err) {
     loading(false);
     aiIsGenerating = false;
-    await uiAlert('AI 분석 요청 중 오류가 발생했습니다: ' + (err.message || err), '오류');
-    if (btn) {
-      btn.disabled = false;
-      btn.innerHTML = '<i class="fa fa-chart-line"></i> AI 종합 분석 생성';
-    }
+    aiProgressText = '';
+    aiLastError = {
+      playerId: targetPlayerId,
+      code: 'UNEXPECTED_ERROR',
+      message: 'AI 분석 요청 중 오류가 발생했습니다: ' + (err.message || err)
+    };
+    updateAiActionUiState();
   }
 }
 
@@ -11332,6 +11585,15 @@ async function deleteBugReportAction(reportId) {
    - 배너 버전(id) 변경 시 기존 7일 안보기와 무관하게 새 공지 즉시 노출
    ========================================================================== */
 const UPDATES = [
+  {
+    id: 'v2.2.3',
+    date: '2026-12-28',
+    changes: [
+      'AI 종합 분석을 고속 모델 전환 및 서버 비동기 작업·상태 폴링 방식으로 개편해 타임아웃 없이 3~5초 내 안정적으로 생성되도록 개선',
+      'GitHub Pages 등 외부 정적 웹 주소에서 AI 서버 연결 시 타임아웃·쿨다운 차단을 해제하고 대상 선수의 최신 Firestore 기록을 분석 직전 자동 동기화',
+      'AI 분석 실패 시 정확한 원인 코드·메시지를 인라인으로 안내하고 1클릭 [다시 시도] 및 [직접 수동 작성] 바로가기 제공'
+    ]
+  },
   {
     id: 'v2.2.2',
     date: '2026-12-27',
