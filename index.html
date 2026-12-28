@@ -1113,6 +1113,119 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
   padding: 14px 18px;
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
 }
+.ai-evidence-section {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #e2e8f0;
+}
+.ai-evidence-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.ai-evidence-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #0f172a;
+}
+.ai-evidence-counts {
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.ai-evidence-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.ai-evidence-filters {
+  display: inline-flex;
+  gap: 3px;
+  background: #f1f5f9;
+  padding: 3px;
+  border-radius: 6px;
+}
+.ai-evidence-filter-btn {
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.ai-evidence-filter-btn.active {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+.ai-evidence-toggle-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.ai-evidence-toggle-btn:hover {
+  background: #f8fafc;
+}
+.ai-evidence-scroll {
+  max-height: 440px;
+  overflow-y: auto;
+  border-top: 1px solid #e2e8f0;
+}
+.ai-evidence-scroll.expanded {
+  max-height: none;
+}
+.ai-evidence-item {
+  padding: 12px 2px;
+  border-bottom: 1px solid #e2e8f0;
+}
+.ai-evidence-item:last-child {
+  border-bottom: none;
+}
+.ai-evidence-meta {
+  font-size: 12px;
+  font-weight: 800;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 3px;
+}
+.ai-evidence-submeta {
+  font-size: 11px;
+  color: #64748b;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 6px;
+}
+.ai-evidence-block {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #1e293b;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ai-evidence-label {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  color: #475569;
+  margin-right: 6px;
+}
 @media (max-width: 960px) {
   .ai-split-grid { grid-template-columns: 1fr; }
   .ai-week-row { grid-template-columns: 1fr; gap: 3px; }
@@ -8770,11 +8883,30 @@ async function openDashboardAiReport(playerId, playerName) {
   await switchMode('aiReport');
 }
 
-/* ---------- ✨ AI 종합 평가 · 방향성 · 목표 설정 (주기화 + 경기 평가 전용) ---------- */
+/* ---------- AI 종합 평가 · 방향성 · 목표 설정 (주기화 + 경기 평가 전용) ---------- */
 let aiEvalListCache = {};
 let aiCurrentEval = null;
 let aiSelectedPeriod = '4w';
 let aiIsGenerating = false;
+let aiEvidenceFilter = 'all';
+let aiEvidenceExpanded = false;
+let aiLatestSnapshot = null;
+
+const AI_STANDARD_ENTRY_DAYS = ['월', '화', '수', '목', '금', '토', '경기'];
+const AI_DAY_STATUS_LABELS = { gym: '헬스장', rest: '휴식', injury: '부상' };
+
+function getOrderedEntryDaysClient(en) {
+  const set = new Set(AI_STANDARD_ENTRY_DAYS);
+  if (en && en.goals && typeof en.goals === 'object') Object.keys(en.goals).forEach(k => set.add(k));
+  if (en && en.dayStatus && typeof en.dayStatus === 'object') Object.keys(en.dayStatus).forEach(k => set.add(k));
+  return Array.from(set);
+}
+
+function sanitizeMetricsSnapshotForSave(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const { writtenLogs, ...compact } = snapshot;
+  return compact;
+}
 
 function computeClientMetricsSnapshot(playerId, periodKey = '4w', entriesList = [], matchesList = []) {
   const validPeriod = periodKey === '8w' ? '8w' : (periodKey === 'all' ? 'all' : '4w');
@@ -8793,9 +8925,10 @@ function computeClientMetricsSnapshot(playerId, periodKey = '4w', entriesList = 
     .sort((a, b) => String(b.matchDate || b.createdAt || '').localeCompare(String(a.matchDate || a.createdAt || '')));
 
   const cycles = {};
-  const recentQuestions = [];
+  const allQuestions = [];
   ['pass', 'touch', 'dribble'].forEach(type => {
     const list = pEntries.filter(e => (e.type || 'pass') === type);
+    const meta = JOURNAL_TYPES[type] || JOURNAL_TYPES.pass;
     let attSum = 0, sucSum = 0, cnt = 0;
     let firstRate = null, lastRate = null;
     list.forEach(en => {
@@ -8823,10 +8956,10 @@ function computeClientMetricsSnapshot(playerId, periodKey = '4w', entriesList = 
         en.playerQuestions.forEach((q, idx) => {
           const clean = String(q || '').trim();
           if (clean) {
-            recentQuestions.push({
+            allQuestions.push({
               date: en.weekStartDate,
-              type: JOURNAL_TYPES[type].title,
-              week: `${idx + 1}주차`,
+              type: meta.title,
+              week: meta.categories[idx] || `${idx + 1}주차`,
               question: clean,
               hasCoachReply: Boolean(String(en.coachFeedback || '').trim())
             });
@@ -8838,7 +8971,7 @@ function computeClientMetricsSnapshot(playerId, periodKey = '4w', entriesList = 
     const avgSuccesses = cnt > 0 ? Math.round((sucSum / cnt) * 10) / 10 : 0;
     const successRate = avgAttempts > 0 ? Math.round((avgSuccesses / avgAttempts) * 1000) / 10 : 0;
     cycles[type] = {
-      title: JOURNAL_TYPES[type].title,
+      title: meta.title,
       entryCount: list.length,
       avgAttempts,
       avgSuccesses,
@@ -8848,18 +8981,133 @@ function computeClientMetricsSnapshot(playerId, periodKey = '4w', entriesList = 
     };
   });
 
-  let playSum = 0, playCnt = 0, mAtt = 0, mSuc = 0;
+  let writtenEntryCount = 0;
+  let writtenGoalCount = 0;
+  let writtenQuestionCount = 0;
+  let writtenCommentCount = 0;
+  const specialStatusCounts = { injury: 0, rest: 0, gym: 0 };
+  const writtenLogs = [];
+
+  pEntries.forEach(en => {
+    const typeKey = en.type || 'pass';
+    const meta = JOURNAL_TYPES[typeKey] || JOURNAL_TYPES.pass;
+    const days = getOrderedEntryDaysClient(en);
+    const goals = [];
+    const specialStatuses = [];
+
+    days.forEach(day => {
+      const gArr = en.goals && Array.isArray(en.goals[day]) ? en.goals[day] : [];
+      gArr.forEach((g, idx) => {
+        const clean = String(g || '').trim();
+        if (clean) {
+          goals.push({
+            day,
+            week: meta.categories[idx] || `${idx + 1}주차`,
+            text: clean
+          });
+          writtenGoalCount += 1;
+        }
+      });
+
+      const rawStatus = en.dayStatus ? en.dayStatus[day] : null;
+      if (typeof rawStatus === 'string' && AI_DAY_STATUS_LABELS[rawStatus]) {
+        specialStatuses.push({ day, week: '전체', status: AI_DAY_STATUS_LABELS[rawStatus] });
+        specialStatusCounts[rawStatus] = (specialStatusCounts[rawStatus] || 0) + 1;
+      } else if (Array.isArray(rawStatus)) {
+        rawStatus.forEach((st, idx) => {
+          if (AI_DAY_STATUS_LABELS[st]) {
+            specialStatuses.push({
+              day,
+              week: meta.categories[idx] || `${idx + 1}주차`,
+              status: AI_DAY_STATUS_LABELS[st]
+            });
+            specialStatusCounts[st] = (specialStatusCounts[st] || 0) + 1;
+          }
+        });
+      }
+    });
+
+    const questions = [];
+    if (Array.isArray(en.playerQuestions)) {
+      en.playerQuestions.forEach((q, idx) => {
+        const cleanQ = String(q || '').trim();
+        if (cleanQ) {
+          questions.push({
+            week: meta.categories[idx] || `${idx + 1}주차`,
+            question: cleanQ
+          });
+          writtenQuestionCount += 1;
+        }
+      });
+    }
+
+    const playerComment = String(en.playerComment || '').trim();
+    const coachFeedback = String(en.coachFeedback || '').trim();
+    if (playerComment) writtenCommentCount += 1;
+    if (coachFeedback) writtenCommentCount += 1;
+
+    if (goals.length || specialStatuses.length || questions.length || playerComment || coachFeedback) {
+      writtenEntryCount += 1;
+      const pArr = Array.isArray(en.playerScores) ? en.playerScores : [];
+      const cArr = Array.isArray(en.coachScores) ? en.coachScores : [];
+      const pSum = pArr.reduce((a, b) => a + (Number(b) || 0), 0);
+      const cSum = cArr.reduce((a, b) => a + (Number(b) || 0), 0);
+      writtenLogs.push({
+        kind: 'entry',
+        sortDate: en.weekStartDate || formatDateLocal(en.updatedAt || ''),
+        date: en.weekStartDate || '-',
+        title: meta.title,
+        weekLabel: en.weekLabel || '',
+        avgAttempts: pArr.length ? Math.round((pSum / pArr.length) * 10) / 10 : 0,
+        avgSuccesses: cArr.length ? Math.round((cSum / cArr.length) * 10) / 10 : 0,
+        goals,
+        specialStatuses,
+        questions,
+        playerComment,
+        coachFeedback
+      });
+    }
+  });
+
+  let playSum = 0, playCnt = 0, mAtt = 0, mSuc = 0, writtenMatchNoteCount = 0;
   const posCounts = {};
   pMatches.forEach(m => {
     const pt = m.playingTime !== null && m.playingTime !== undefined && m.playingTime !== '' ? Number(m.playingTime) : null;
     if (pt !== null && !Number.isNaN(pt)) { playSum += pt; playCnt += 1; }
-    mAtt += Number(m.attempts) || 0;
-    mSuc += Number(m.successes) || 0;
+    const att = Number(m.attempts) || 0;
+    const suc = Number(m.successes) || 0;
+    mAtt += att;
+    mSuc += suc;
     [m.firstHalfPosition, m.secondHalfPosition].forEach(pos => {
       const c = String(pos || '').trim();
       if (c && c !== '미출전') posCounts[c] = (posCounts[c] || 0) + 1;
     });
+
+    const periodTopic = String(m.periodTopic || '').trim();
+    const idpGoal = String(m.idpGoal || '').trim();
+    const playerFeedback = String(m.playerFeedback || '').trim();
+    const coachFeedback = String(m.coachFeedback || '').trim();
+    if (periodTopic || idpGoal || playerFeedback || coachFeedback) {
+      writtenMatchNoteCount += 1;
+      writtenLogs.push({
+        kind: 'match',
+        sortDate: m.matchDate || formatDateLocal(m.createdAt || ''),
+        date: m.matchDate || '-',
+        opponent: String(m.opponent || '').trim(),
+        playingTime: pt,
+        positions: `${m.firstHalfPosition || '미출전'}/${m.secondHalfPosition || '미출전'}`,
+        attempts: att,
+        successes: suc,
+        successRate: att > 0 ? Math.round((suc / att) * 1000) / 10 : 0,
+        periodTopic,
+        idpGoal,
+        playerFeedback,
+        coachFeedback
+      });
+    }
   });
+
+  writtenLogs.sort((a, b) => String(b.sortDate || '').localeCompare(String(a.sortDate || '')));
 
   return {
     periodKey: validPeriod,
@@ -8876,7 +9124,17 @@ function computeClientMetricsSnapshot(playerId, periodKey = '4w', entriesList = 
       successRate: mAtt > 0 ? Math.round((mSuc / mAtt) * 1000) / 10 : 0,
       topPositions: Object.entries(posCounts).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${k}(${v}회)`)
     },
-    recentQuestions: recentQuestions.slice(-5)
+    questionCount: allQuestions.length,
+    recentQuestions: allQuestions.slice(-5),
+    writtenSummary: {
+      writtenEntryCount,
+      writtenGoalCount,
+      writtenQuestionCount,
+      writtenCommentCount,
+      writtenMatchNoteCount,
+      specialStatusCounts
+    },
+    writtenLogs
   };
 }
 
@@ -8992,9 +9250,93 @@ function renderCoachAiSidebar(playerName, list) {
     </div>`;
 }
 
+function renderAiEvidenceInnerHtml(snapshot) {
+  if (!snapshot) return '';
+  const ws = snapshot.writtenSummary || {};
+  const logs = Array.isArray(snapshot.writtenLogs) ? snapshot.writtenLogs : [];
+  const filtered = aiEvidenceFilter === 'entry'
+    ? logs.filter(x => x.kind === 'entry')
+    : (aiEvidenceFilter === 'match' ? logs.filter(x => x.kind === 'match') : logs);
+
+  const emptyMsg = aiEvidenceFilter === 'entry'
+    ? '선택한 기간에 작성된 주기화 일지 글(목표·질문·소감·피드백)이 없습니다.'
+    : (aiEvidenceFilter === 'match'
+      ? '선택한 기간에 작성된 경기 평가 글(IDP 목표·피드백)이 없습니다.'
+      : '선택한 기간에 작성된 목표·의견·피드백 글이 없습니다.');
+
+  const statusParts = [];
+  if (ws.specialStatusCounts?.injury) statusParts.push(`부상 ${ws.specialStatusCounts.injury}건`);
+  if (ws.specialStatusCounts?.rest) statusParts.push(`휴식 ${ws.specialStatusCounts.rest}건`);
+  if (ws.specialStatusCounts?.gym) statusParts.push(`헬스장 ${ws.specialStatusCounts.gym}건`);
+
+  const countText = `일지 글 ${ws.writtenEntryCount || 0}건 (목표 ${ws.writtenGoalCount || 0} · 질문 ${ws.writtenQuestionCount || 0} · 소감/피드백 ${ws.writtenCommentCount || 0}) · 경기 기록 ${ws.writtenMatchNoteCount || 0}건${statusParts.length ? ' · ' + statusParts.join(' · ') : ''}`;
+
+  const itemsHtml = filtered.length
+    ? filtered.map(item => {
+        if (item.kind === 'entry') {
+          const metaLine = [item.date, item.title, item.weekLabel].filter(Boolean).map(v => esc(v)).join(' · ');
+          const goalsText = item.goals.map(g => `[${g.day} · ${g.week}] ${g.text}`).join('\n');
+          const statusText = item.specialStatuses.map(s => `${s.day}(${s.week}): ${s.status}`).join(', ');
+          const qText = item.questions.map(q => `[${q.week}] ${q.question}`).join('\n');
+          return `<div class="ai-evidence-item">
+            <div class="ai-evidence-meta">${metaLine}</div>
+            <div class="ai-evidence-submeta">평균 시도 ${item.avgAttempts}회 / 성공 ${item.avgSuccesses}회</div>
+            ${statusText ? `<div class="ai-evidence-block"><span class="ai-evidence-label">특이 상태</span>${esc(statusText)}</div>` : ''}
+            ${goalsText ? `<div class="ai-evidence-block"><span class="ai-evidence-label">작성 목표</span>${esc(goalsText)}</div>` : ''}
+            ${qText ? `<div class="ai-evidence-block"><span class="ai-evidence-label">선수 질문</span>${esc(qText)}</div>` : ''}
+            ${item.playerComment ? `<div class="ai-evidence-block"><span class="ai-evidence-label">선수 소감</span>${esc(item.playerComment)}</div>` : ''}
+            ${item.coachFeedback ? `<div class="ai-evidence-block"><span class="ai-evidence-label">지도자 피드백</span>${esc(item.coachFeedback)}</div>` : ''}
+          </div>`;
+        }
+        const oppLabel = item.opponent ? `vs ${item.opponent}` : '상대팀 미입력';
+        const ptLabel = item.playingTime !== null && item.playingTime !== undefined ? `${item.playingTime}분` : '-';
+        return `<div class="ai-evidence-item">
+          <div class="ai-evidence-meta">${esc(item.date)} · ${esc(oppLabel)}</div>
+          <div class="ai-evidence-submeta">출전 ${esc(ptLabel)} · 포지션 ${esc(item.positions)} · 시도/성공 ${item.attempts}/${item.successes} (${item.successRate}%)</div>
+          ${item.periodTopic ? `<div class="ai-evidence-block"><span class="ai-evidence-label">주기화 주제</span>${esc(item.periodTopic)}</div>` : ''}
+          ${item.idpGoal ? `<div class="ai-evidence-block"><span class="ai-evidence-label">IDP 목표</span>${esc(item.idpGoal)}</div>` : ''}
+          ${item.playerFeedback ? `<div class="ai-evidence-block"><span class="ai-evidence-label">선수 피드백</span>${esc(item.playerFeedback)}</div>` : ''}
+          ${item.coachFeedback ? `<div class="ai-evidence-block"><span class="ai-evidence-label">지도자 피드백</span>${esc(item.coachFeedback)}</div>` : ''}
+        </div>`;
+      }).join('')
+    : `<div style="padding:18px 4px; text-align:center; font-size:12px; color:#64748b;">${esc(emptyMsg)}</div>`;
+
+  return `
+    <div class="ai-evidence-head">
+      <div>
+        <div class="ai-evidence-title">작성 기록 요약 (주기화 일지 · 경기 평가)</div>
+        <div class="ai-evidence-counts">${esc(countText)}</div>
+      </div>
+    </div>
+    <div class="ai-evidence-toolbar">
+      <div class="ai-evidence-filters" role="tablist" aria-label="작성 기록 필터">
+        <button type="button" class="ai-evidence-filter-btn ${aiEvidenceFilter === 'all' ? 'active' : ''}" onclick="setAiEvidenceFilter('all')">전체</button>
+        <button type="button" class="ai-evidence-filter-btn ${aiEvidenceFilter === 'entry' ? 'active' : ''}" onclick="setAiEvidenceFilter('entry')">주기화 일지</button>
+        <button type="button" class="ai-evidence-filter-btn ${aiEvidenceFilter === 'match' ? 'active' : ''}" onclick="setAiEvidenceFilter('match')">경기 평가</button>
+      </div>
+      ${filtered.length ? `<button type="button" class="ai-evidence-toggle-btn" onclick="toggleAiEvidenceExpand()">${aiEvidenceExpanded ? '목록 접기' : '전체 펼치기'}</button>` : ''}
+    </div>
+    <div class="ai-evidence-scroll ${aiEvidenceExpanded ? 'expanded' : ''}">
+      ${itemsHtml}
+    </div>`;
+}
+
+function setAiEvidenceFilter(filter) {
+  aiEvidenceFilter = filter === 'entry' ? 'entry' : (filter === 'match' ? 'match' : 'all');
+  const box = document.getElementById('aiEvidenceSection');
+  if (box && aiLatestSnapshot) box.innerHTML = renderAiEvidenceInnerHtml(aiLatestSnapshot);
+}
+
+function toggleAiEvidenceExpand() {
+  aiEvidenceExpanded = !aiEvidenceExpanded;
+  const box = document.getElementById('aiEvidenceSection');
+  if (box && aiLatestSnapshot) box.innerHTML = renderAiEvidenceInnerHtml(aiLatestSnapshot);
+}
+
 function renderCoachAiWorkspace(playerId, playerName, list, snapshot) {
   const card = document.getElementById('aiReportCard');
   if (!card) return;
+  aiLatestSnapshot = snapshot;
   const userObj = (coachUsersListCache || []).find(u => u.id === playerId) || playersInfo[playerId] || {};
   const photo = userObj.photo ? getDriveImgUrl(userObj.photo) : '';
   const metaParts = [
@@ -9029,14 +9371,6 @@ function renderCoachAiWorkspace(playerId, playerName, list, snapshot) {
   }).join('');
 
   const m = snapshot.matches;
-  const questionsHtml = snapshot.recentQuestions.length
-    ? `<div style="margin-top:14px; padding-top:12px; border-top:1px solid #e2e8f0;">
-        <div style="font-size:12px; font-weight:800; color:#0f172a; margin-bottom:6px;">선수 질문 기록</div>
-        ${snapshot.recentQuestions.map(q => `<div style="font-size:11.5px; color:#334155; padding:5px 0; border-bottom:1px solid #f1f5f9;">
-          <span style="color:#64748b; font-weight:700;">${esc(q.type)} ${esc(q.week)}</span> · ${esc(q.question)}
-        </div>`).join('')}
-      </div>`
-    : '';
 
   card.innerHTML = `
     <div class="ai-eval-head">
@@ -9044,7 +9378,7 @@ function renderCoachAiWorkspace(playerId, playerName, list, snapshot) {
         ${photo ? `<img src="${photo}" referrerpolicy="no-referrer" style="width:44px; height:44px; border-radius:50%; object-fit:cover; border:2px solid #e2e8f0;">` : ''}
         <div>
           <h2 style="margin:0; font-size:19px; font-weight:900; color:#0f172a;">${esc(playerName)} · AI 종합 평가 및 목표 설정</h2>
-          <div style="font-size:12px; color:#64748b; margin-top:3px;">${metaParts ? metaParts + ' · ' : ''}주기화 일지와 경기 평가 데이터 기반 (포토 일지 제외)</div>
+          <div style="font-size:12px; color:#64748b; margin-top:3px;">${metaParts ? metaParts + ' · ' : ''}주기화 일지와 경기 평가 수치·작성 글 전체 기반 (포토 일지 제외)</div>
         </div>
       </div>
       <div class="ai-eval-controls">
@@ -9063,11 +9397,11 @@ function renderCoachAiWorkspace(playerId, playerName, list, snapshot) {
     </div>
 
     <div class="ai-split-grid">
-      <!-- 좌측: 실측 데이터 근거 요약 (가짜 점수판 금지, 실제 수치만 표시) -->
+      <!-- 좌측: 실측 데이터 및 작성 글 전체 요약 -->
       <div class="ai-panel">
         <div class="ai-panel-title">
-          <span>실측 데이터 요약 (${esc(snapshot.periodLabel)})</span>
-          <span style="font-size:11px; color:#64748b; font-weight:600;">일지 ${snapshot.totalEntries}건 · 경기 ${snapshot.totalMatches}건</span>
+          <span>실측 데이터 및 작성 기록 요약 (${esc(snapshot.periodLabel)})</span>
+          <span style="font-size:11px; color:#64748b; font-weight:600; font-variant-numeric:tabular-nums;">일지 ${snapshot.totalEntries}건 · 경기 ${snapshot.totalMatches}건</span>
         </div>
         <table class="ai-metric-table">
           <thead>
@@ -9091,7 +9425,7 @@ function renderCoachAiWorkspace(playerId, playerName, list, snapshot) {
             </tbody>
           </table>
         </div>
-        ${questionsHtml}
+        <div id="aiEvidenceSection" class="ai-evidence-section">${renderAiEvidenceInnerHtml(snapshot)}</div>
       </div>
 
       <!-- 우측: 지도자 검수 및 선수 반영 에디터 -->
@@ -9307,7 +9641,7 @@ function collectAiEvaluationFormData(status) {
       matchIdpGoal
     },
     coachNote,
-    metricsSnapshot: (aiCurrentEval && aiCurrentEval.metricsSnapshot) || null
+    metricsSnapshot: sanitizeMetricsSnapshotForSave((aiCurrentEval && aiCurrentEval.metricsSnapshot) || aiLatestSnapshot || null)
   };
 }
 
@@ -10998,6 +11332,14 @@ async function deleteBugReportAction(reportId) {
    - 배너 버전(id) 변경 시 기존 7일 안보기와 무관하게 새 공지 즉시 노출
    ========================================================================== */
 const UPDATES = [
+  {
+    id: 'v2.2.2',
+    date: '2026-12-27',
+    changes: [
+      'AI 종합 평가 분석 시 선택한 기간 내 주기화 일지(요일·경기별 목표, 부상·휴식·헬스장 상태, 질문사항, 선수 소감, 지도자 피드백)와 경기 평가(주기화 주제, IDP 목표, 선수·지도자 피드백)의 작성 글 전문을 빠짐없이 포함하도록 확장',
+      '지도자 AI 평가 좌측 요약 영역에서 수치와 함께 AI가 읽은 작성 글 전체를 유형별 필터(전체 · 주기화 일지 · 경기 평가) 및 펼치기/접기로 바로 확인 가능'
+    ]
+  },
   {
     id: 'v2.2.1',
     date: '2026-12-24',

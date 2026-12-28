@@ -762,6 +762,16 @@ const CYCLE_META = {
   }
 };
 
+const STANDARD_ENTRY_DAYS = ['월', '화', '수', '목', '금', '토', '경기'];
+const DAY_STATUS_LABELS = { gym: '헬스장', rest: '휴식', injury: '부상' };
+
+function getOrderedEntryDays(en) {
+  const set = new Set(STANDARD_ENTRY_DAYS);
+  if (en && en.goals && typeof en.goals === 'object') Object.keys(en.goals).forEach(k => set.add(k));
+  if (en && en.dayStatus && typeof en.dayStatus === 'object') Object.keys(en.dayStatus).forEach(k => set.add(k));
+  return Array.from(set);
+}
+
 function aggregatePlayerTrainingAndMatchData(playerId, periodKey = '4w') {
   const validPeriod = periodKey === '8w' ? '8w' : (periodKey === 'all' ? 'all' : '4w');
   const periodLabel = validPeriod === '8w' ? '최근 8주' : (validPeriod === 'all' ? '전체 기록' : '최근 4주');
@@ -790,9 +800,7 @@ function aggregatePlayerTrainingAndMatchData(playerId, periodKey = '4w') {
     .sort((a, b) => String(b.matchDate || b.createdAt || '').localeCompare(String(a.matchDate || a.createdAt || '')));
 
   const cycleSummary = {};
-  const unansweredQuestions = [];
-  const coachFeedbacks = [];
-  const playerComments = [];
+  const allQuestions = [];
 
   for (const type of ['pass', 'touch', 'dribble']) {
     const meta = CYCLE_META[type];
@@ -832,7 +840,7 @@ function aggregatePlayerTrainingAndMatchData(playerId, periodKey = '4w') {
         en.playerQuestions.forEach((q, idx) => {
           const cleanQ = String(q || '').trim();
           if (cleanQ) {
-            unansweredQuestions.push({
+            allQuestions.push({
               date: en.weekStartDate,
               type: meta.title,
               week: meta.categories[idx] || `${idx + 1}주차`,
@@ -841,12 +849,6 @@ function aggregatePlayerTrainingAndMatchData(playerId, periodKey = '4w') {
             });
           }
         });
-      }
-      if (String(en.playerComment || '').trim()) {
-        playerComments.push({ date: en.weekStartDate, type: meta.title, text: String(en.playerComment).trim().slice(0, 200) });
-      }
-      if (String(en.coachFeedback || '').trim()) {
-        coachFeedbacks.push({ date: en.weekStartDate, type: meta.title, text: String(en.coachFeedback).trim().slice(0, 200) });
       }
     });
 
@@ -875,12 +877,100 @@ function aggregatePlayerTrainingAndMatchData(playerId, periodKey = '4w') {
     };
   }
 
+  let writtenEntryCount = 0;
+  let writtenGoalCount = 0;
+  let writtenQuestionCount = 0;
+  let writtenCommentCount = 0;
+  const specialStatusCounts = { injury: 0, rest: 0, gym: 0 };
+
+  const allEntriesWritten = playerEntries.map(en => {
+    const meta = CYCLE_META[en.type || 'pass'] || CYCLE_META.pass;
+    const days = getOrderedEntryDays(en);
+    const goals = [];
+    const specialStatuses = [];
+
+    days.forEach(day => {
+      const goalArr = en.goals && Array.isArray(en.goals[day]) ? en.goals[day] : [];
+      goalArr.forEach((g, idx) => {
+        const clean = String(g || '').trim();
+        if (clean) {
+          goals.push({
+            day,
+            week: meta.categories[idx] || `${idx + 1}주차`,
+            text: clean
+          });
+          writtenGoalCount += 1;
+        }
+      });
+
+      const rawStatus = en.dayStatus ? en.dayStatus[day] : null;
+      if (typeof rawStatus === 'string' && DAY_STATUS_LABELS[rawStatus]) {
+        specialStatuses.push({ day, week: '전체', status: DAY_STATUS_LABELS[rawStatus] });
+        specialStatusCounts[rawStatus] = (specialStatusCounts[rawStatus] || 0) + 1;
+      } else if (Array.isArray(rawStatus)) {
+        rawStatus.forEach((st, idx) => {
+          if (DAY_STATUS_LABELS[st]) {
+            specialStatuses.push({
+              day,
+              week: meta.categories[idx] || `${idx + 1}주차`,
+              status: DAY_STATUS_LABELS[st]
+            });
+            specialStatusCounts[st] = (specialStatusCounts[st] || 0) + 1;
+          }
+        });
+      }
+    });
+
+    const questions = [];
+    if (Array.isArray(en.playerQuestions)) {
+      en.playerQuestions.forEach((q, idx) => {
+        const cleanQ = String(q || '').trim();
+        if (cleanQ) {
+          questions.push({
+            week: meta.categories[idx] || `${idx + 1}주차`,
+            question: cleanQ
+          });
+          writtenQuestionCount += 1;
+        }
+      });
+    }
+
+    const playerComment = String(en.playerComment || '').trim();
+    const coachFeedback = String(en.coachFeedback || '').trim();
+    if (playerComment) writtenCommentCount += 1;
+    if (coachFeedback) writtenCommentCount += 1;
+
+    if (goals.length || specialStatuses.length || questions.length || playerComment || coachFeedback) {
+      writtenEntryCount += 1;
+    }
+
+    const pArr = Array.isArray(en.playerScores) ? en.playerScores : [];
+    const cArr = Array.isArray(en.coachScores) ? en.coachScores : [];
+    const pSum = pArr.reduce((a, b) => a + (Number(b) || 0), 0);
+    const cSum = cArr.reduce((a, b) => a + (Number(b) || 0), 0);
+
+    return {
+      type: meta.title,
+      weekStartDate: en.weekStartDate,
+      weekLabel: en.weekLabel || '',
+      avgAttempts: pArr.length ? Math.round((pSum / pArr.length) * 10) / 10 : 0,
+      avgSuccesses: cArr.length ? Math.round((cSum / cArr.length) * 10) / 10 : 0,
+      goals,
+      specialStatuses,
+      questions,
+      playerComment,
+      coachFeedback
+    };
+  });
+
   let totalPlayTime = 0;
   let playTimeCount = 0;
   let matchAttSum = 0;
   let matchSucSum = 0;
+  let writtenMatchNoteCount = 0;
   const positionCounts = {};
-  const recentMatches = playerMatches.slice(0, 8).map(m => {
+
+  const allMatchesWritten = playerMatches.map(m => {
     const pt = m.playingTime !== null && m.playingTime !== undefined && m.playingTime !== '' ? Number(m.playingTime) : null;
     if (pt !== null && !Number.isNaN(pt)) {
       totalPlayTime += pt;
@@ -896,70 +986,32 @@ function aggregatePlayerTrainingAndMatchData(playerId, periodKey = '4w') {
         positionCounts[clean] = (positionCounts[clean] || 0) + 1;
       }
     });
+
+    const periodTopic = String(m.periodTopic || '').trim();
+    const idpGoal = String(m.idpGoal || '').trim();
+    const playerFeedback = String(m.playerFeedback || '').trim();
+    const coachFeedback = String(m.coachFeedback || '').trim();
+    if (periodTopic || idpGoal || playerFeedback || coachFeedback) {
+      writtenMatchNoteCount += 1;
+    }
+
     return {
       matchDate: m.matchDate,
-      opponent: m.opponent || '',
+      opponent: String(m.opponent || '').trim(),
       playingTime: pt,
       positions: `${m.firstHalfPosition || '미출전'}/${m.secondHalfPosition || '미출전'}`,
-      periodTopic: m.periodTopic || '',
-      idpGoal: m.idpGoal || '',
+      periodTopic,
+      idpGoal,
       attempts: att,
       successes: suc,
       successRate: att > 0 ? Math.round((suc / att) * 1000) / 10 : 0,
-      playerFeedback: String(m.playerFeedback || '').trim().slice(0, 220),
-      coachFeedback: String(m.coachFeedback || '').trim().slice(0, 220)
+      playerFeedback,
+      coachFeedback
     };
   });
-  // Include full totals across all period matches beyond slice(0, 8)
-  if (playerMatches.length > 8) {
-    for (let i = 8; i < playerMatches.length; i++) {
-      const m = playerMatches[i];
-      const pt = m.playingTime !== null && m.playingTime !== undefined && m.playingTime !== '' ? Number(m.playingTime) : null;
-      if (pt !== null && !Number.isNaN(pt)) {
-        totalPlayTime += pt;
-        playTimeCount += 1;
-      }
-      matchAttSum += Number(m.attempts) || 0;
-      matchSucSum += Number(m.successes) || 0;
-      [m.firstHalfPosition, m.secondHalfPosition].forEach(pos => {
-        const clean = String(pos || '').trim();
-        if (clean && clean !== '미출전') {
-          positionCounts[clean] = (positionCounts[clean] || 0) + 1;
-        }
-      });
-    }
-  }
 
   const avgPlayTime = playTimeCount > 0 ? Math.round((totalPlayTime / playTimeCount) * 10) / 10 : 0;
   const matchSuccessRate = matchAttSum > 0 ? Math.round((matchSucSum / matchAttSum) * 1000) / 10 : 0;
-
-  const recentEntriesDigest = playerEntries.slice(-9).map(en => {
-    const sampleGoals = [];
-    if (en.goals && typeof en.goals === 'object') {
-      for (const day of ['월', '화', '수', '목', '금', '토']) {
-        const arr = en.goals[day];
-        if (Array.isArray(arr)) {
-          arr.forEach((g, idx) => {
-            const clean = String(g || '').trim();
-            if (clean && sampleGoals.length < 6) {
-              sampleGoals.push(`${day}/${idx + 1}주차: ${clean.slice(0, 60)}`);
-            }
-          });
-        }
-      }
-    }
-    return {
-      type: (CYCLE_META[en.type] || {}).title || en.type,
-      weekStartDate: en.weekStartDate,
-      weekLabel: en.weekLabel || '',
-      avgAttempts: en.playerScores ? Math.round((en.playerScores.reduce((a, b) => a + (Number(b) || 0), 0) / 5) * 10) / 10 : 0,
-      avgSuccesses: en.coachScores ? Math.round((en.coachScores.reduce((a, b) => a + (Number(b) || 0), 0) / 5) * 10) / 10 : 0,
-      sampleGoals,
-      playerQuestions: Array.isArray(en.playerQuestions) ? en.playerQuestions.map(q => String(q || '').trim()).filter(Boolean) : [],
-      playerComment: String(en.playerComment || '').trim().slice(0, 200),
-      coachFeedback: String(en.coachFeedback || '').trim().slice(0, 200)
-    };
-  });
 
   const metricsSnapshot = {
     periodKey: validPeriod,
@@ -976,8 +1028,16 @@ function aggregatePlayerTrainingAndMatchData(playerId, periodKey = '4w') {
       successRate: matchSuccessRate,
       topPositions: Object.entries(positionCounts).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([pos, cnt]) => `${pos}(${cnt}회)`)
     },
-    questionCount: unansweredQuestions.length,
-    recentQuestions: unansweredQuestions.slice(-5)
+    questionCount: allQuestions.length,
+    recentQuestions: allQuestions.slice(-5),
+    writtenSummary: {
+      writtenEntryCount,
+      writtenGoalCount,
+      writtenQuestionCount,
+      writtenCommentCount,
+      writtenMatchNoteCount,
+      specialStatusCounts
+    }
   };
 
   const promptDigest = {
@@ -988,12 +1048,10 @@ function aggregatePlayerTrainingAndMatchData(playerId, periodKey = '4w') {
     },
     analysisWindow: { periodKey: validPeriod, periodLabel, cutoffDate: cutoffDate || '전체' },
     cycleSummary,
-    recentEntries: recentEntriesDigest,
+    allEntriesWritten,
     matchSummary: metricsSnapshot.matches,
-    recentMatches,
-    recentPlayerComments: playerComments.slice(-5),
-    recentCoachFeedbacks: coachFeedbacks.slice(-5),
-    playerQuestions: unansweredQuestions.slice(-6)
+    allMatchesWritten,
+    writtenSummary: metricsSnapshot.writtenSummary
   };
 
   return {
@@ -2367,15 +2425,16 @@ async function handleApiRequest(req, res) {
 
         const systemInstruction = [
           '당신은 FC서울 U13 유소년 아카데미 수석 지도자를 보조하는 퍼포먼스 분석가입니다.',
-          '반드시 제공된 JSON 데이터(주기화 훈련 일지: 패스/터치/드리블 주차별 시도·성공 횟수·질문·피드백, 경기 평가: 출전시간·포지션·IDP·성공률·자가/지도자 피드백)에만 근거하여 한국어로 분석하세요.',
-          '포토 일지는 분석 범위에서 제외되었으므로 언급하지 마세요. 데이터에 없는 경기, 수치, 부상, 습관을 지어내지 마세요.',
+          '반드시 제공된 JSON 데이터(주기화 훈련 일지: 패스/터치/드리블 주차별 시도·성공 횟수와 요일별 작성 목표 전체, 훈련 상태[부상/휴식/헬스장], 선수 질문사항 전체, 선수 소감·지도자 피드백 전문, 경기 평가: 출전시간·포지션·주기화 주제·IDP 목표·성공률·자가/지도자 피드백 전문)에만 근거하여 한국어로 분석하세요.',
+          '선택한 기간 내 모든 작성 글(allEntriesWritten, allMatchesWritten)을 빠짐없이 읽고, 수치 변화와 선수가 직접 적은 목표·질문·소감 및 지도자 피드백의 맥락을 함께 연결해 해석하세요.',
+          '포토 일지(diaries)는 분석 범위에서 제외되었으므로 언급하지 마세요. 데이터에 없는 경기, 수치, 부상, 습관을 지어내지 마세요.',
           '모든 문장은 U13 유소년 선수와 지도자가 즉시 이해하고 훈련장에 바로 적용할 수 있도록 구체적이고 간결하게 작성하세요.',
           'recommendedGoals.weeklyTargets는 반드시 5개 요소(1주차~5주차 순서)로 작성하세요.'
         ].join(' ');
 
         const userPrompt = [
           `선수명: ${aggregated.playerName} (${aggregated.periodLabel})`,
-          '아래 훈련·경기 종합 데이터를 분석하여 종합 평가와 다음 주기화/경기 목표 초안을 JSON으로 생성해주세요.',
+          '아래 훈련·경기 수치 및 선택 기간 내 작성된 모든 글 전문을 종합 분석하여 종합 평가와 다음 주기화/경기 목표 초안을 JSON으로 생성해주세요.',
           JSON.stringify(aggregated.promptDigest)
         ].join('\n\n');
 
