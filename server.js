@@ -17,6 +17,7 @@ import {
   updateDoc,
   deleteField,
   limit,
+  onSnapshot,
   setLogLevel
 } from 'firebase/firestore';
 import { GoogleGenAI } from '@google/genai';
@@ -329,6 +330,170 @@ async function executePlayerAiPlanGeneration({ ai, playerId, aggregated, request
       friendly = 'AI 모델 응답이 지연되어 시간 초과되었습니다. [다시 시도]를 눌러주세요.';
     }
     return { ok: false, code, error: friendly };
+  }
+}
+
+const processingFirestoreJobIds = new Set();
+let firestoreAiBridgeUnsub = null;
+let firestoreAiBridgeRestartTimer = null;
+
+async function processFirestoreAiJob(jobId, rawData) {
+  if (!jobId || !rawData || rawData.status !== 'pending') return;
+  if (processingFirestoreJobIds.has(jobId)) return;
+
+  const createdMs = rawData.createdAt ? new Date(rawData.createdAt).getTime() : 0;
+  if (createdMs && Date.now() - createdMs > 5 * 60 * 1000) {
+    try {
+      await fsOp(updateDoc(doc(db, 'aiJobs', jobId), {
+        status: 'failed',
+        errorCode: 'JOB_EXPIRED',
+        error: '대기 시간이 만료된 분석 요청입니다. [다시 시도]를 눌러주세요.',
+        updatedAt: new Date().toISOString()
+      }), 2500);
+    } catch (e) {}
+    return;
+  }
+
+  processingFirestoreJobIds.add(jobId);
+  try {
+    await ensureServerCacheSeeded();
+    const requesterId = String(rawData.requesterId || '').trim();
+    const playerId = String(rawData.playerId || '').trim();
+    const periodKey = String(rawData.periodKey || '4w').trim();
+
+    let reqUser = requesterId ? serverCache.users[requesterId] : null;
+    if (!reqUser && requesterId && !circuitBreaker.check()) {
+      try {
+        const uSnap = await fsOp(getDoc(doc(db, 'users', requesterId)), 2000);
+        if (uSnap.exists()) {
+          reqUser = { ...uSnap.data(), id: requesterId };
+          serverCache.users[requesterId] = reqUser;
+        }
+      } catch (e) {}
+    }
+
+    if (!reqUser || (reqUser.role !== 'coach' && reqUser.isAdmin !== true)) {
+      await fsOp(updateDoc(doc(db, 'aiJobs', jobId), {
+        status: 'failed',
+        errorCode: 'AUTH_REQUIRED',
+        error: '지도자 또는 관리자 계정만 AI 분석을 요청할 수 있습니다.',
+        updatedAt: new Date().toISOString()
+      }), 2500);
+      return;
+    }
+
+    await fsOp(updateDoc(doc(db, 'aiJobs', jobId), {
+      status: 'running',
+      stage: '대상 선수의 최신 훈련·경기 기록을 동기화하고 있습니다...',
+      updatedAt: new Date().toISOString()
+    }), 2500);
+
+    await syncPlayerRecordsFromFirestore(playerId);
+
+    if (!playerId || !serverCache.users[playerId]) {
+      await fsOp(updateDoc(doc(db, 'aiJobs', jobId), {
+        status: 'failed',
+        errorCode: 'PLAYER_NOT_FOUND',
+        error: '분석할 선수를 찾을 수 없습니다.',
+        updatedAt: new Date().toISOString()
+      }), 2500);
+      return;
+    }
+
+    const aggregated = aggregatePlayerTrainingAndMatchData(playerId, periodKey);
+    if (aggregated.totalRecords === 0) {
+      await fsOp(updateDoc(doc(db, 'aiJobs', jobId), {
+        status: 'failed',
+        errorCode: 'NO_DATA',
+        error: `${aggregated.periodLabel} 구간에 분석할 주기화 일지나 경기 평가가 없습니다. 분석 기간을 "전체 기록"으로 변경하거나 기록 입력 후 다시 시도해주세요.`,
+        updatedAt: new Date().toISOString()
+      }), 2500);
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      await fsOp(updateDoc(doc(db, 'aiJobs', jobId), {
+        status: 'failed',
+        errorCode: 'AI_KEY_MISSING',
+        error: '서버에 Gemini API 키(GEMINI_API_KEY)가 설정되지 않았습니다.',
+        updatedAt: new Date().toISOString()
+      }), 2500);
+      return;
+    }
+
+    await fsOp(updateDoc(doc(db, 'aiJobs', jobId), {
+      stage: 'AI가 훈련·경기 수치와 작성 글을 종합 분석 중입니다...',
+      updatedAt: new Date().toISOString()
+    }), 2000).catch(() => {});
+
+    const result = await executePlayerAiPlanGeneration({
+      ai,
+      playerId,
+      aggregated,
+      requestedBy: requesterId
+    });
+
+    if (result.ok && result.evaluation) {
+      await fsOp(updateDoc(doc(db, 'aiJobs', jobId), {
+        status: 'completed',
+        stage: '분석 완료',
+        evaluation: result.evaluation,
+        updatedAt: new Date().toISOString()
+      }), 3000);
+    } else {
+      await fsOp(updateDoc(doc(db, 'aiJobs', jobId), {
+        status: 'failed',
+        stage: '분석 실패',
+        errorCode: result.code || 'AI_GENERATION_FAILED',
+        error: result.error || 'AI 분석 생성에 실패했습니다.',
+        updatedAt: new Date().toISOString()
+      }), 3000);
+    }
+  } catch (err) {
+    console.warn('[FirestoreAiBridge] Job error:', jobId, err?.message || err);
+    try {
+      await fsOp(updateDoc(doc(db, 'aiJobs', jobId), {
+        status: 'failed',
+        stage: '분석 실패',
+        errorCode: 'BRIDGE_ERROR',
+        error: err?.message || 'AI 분석 처리 중 오류가 발생했습니다.',
+        updatedAt: new Date().toISOString()
+      }), 2500);
+    } catch (e) {}
+  } finally {
+    setTimeout(() => processingFirestoreJobIds.delete(jobId), 5000);
+  }
+}
+
+function startFirestoreAiJobBridge() {
+  if (firestoreAiBridgeRestartTimer) {
+    clearTimeout(firestoreAiBridgeRestartTimer);
+    firestoreAiBridgeRestartTimer = null;
+  }
+  if (typeof firestoreAiBridgeUnsub === 'function') {
+    try { firestoreAiBridgeUnsub(); } catch (e) {}
+    firestoreAiBridgeUnsub = null;
+  }
+  try {
+    const q = query(collection(db, 'aiJobs'), where('status', '==', 'pending'));
+    firestoreAiBridgeUnsub = onSnapshot(
+      q,
+      (snap) => {
+        snap.docChanges().forEach(change => {
+          if (change.type === 'added' || change.type === 'modified') {
+            processFirestoreAiJob(change.doc.id, change.doc.data());
+          }
+        });
+      },
+      (err) => {
+        console.warn('[FirestoreAiBridge] Snapshot listener reconnecting in 30s:', err?.code || err?.message || err);
+        firestoreAiBridgeRestartTimer = setTimeout(startFirestoreAiJobBridge, 30000);
+      }
+    );
+  } catch (e) {
+    console.warn('[FirestoreAiBridge] Init failed:', e?.message || e);
+    firestoreAiBridgeRestartTimer = setTimeout(startFirestoreAiJobBridge, 30000);
   }
 }
 
@@ -2871,6 +3036,7 @@ app.use((err, req, res, next) => {
 if (!process.env.VERCEL) {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
+    startFirestoreAiJobBridge();
   });
 }
 

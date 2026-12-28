@@ -3188,6 +3188,19 @@ window.fcLocalStore = {
         return { ok: false, error: 'AI 분석 서버에 연결할 수 없습니다. 잠시 후 다시 시도하거나 [직접 수동 작성]으로 평가와 목표를 작성해주세요.' };
       }
 
+      case 'aiStartPlayerPlanJob':
+      case 'aiGetPlayerPlanJobStatus': {
+        return {
+          ok: false,
+          code: 'FIRESTORE_QUOTA_EXCEEDED',
+          error: '공유 AI 서버(ais-pre)에 연결할 수 없고, 클라우드 DB(Firestore) 일일 무료 읽기 한도도 초과되어 AI 브릿지를 사용할 수 없습니다. AI Studio에서 앱을 게시(Publish)하거나 AI Studio 앱 주소에서 실행해주세요.'
+        };
+      }
+
+      case 'aiCancelPlayerPlanJob': {
+        return { ok: true };
+      }
+
       case 'listAiEvaluations': {
         const { playerId, requesterId, requesterRole } = payload;
         const isCoach = requesterRole === 'coach';
@@ -4184,6 +4197,69 @@ window.runClientApi = async function(payload) {
         return { ok: false, error: 'AI 자동 분석은 서버 API(/api/pdp) 연결이 필요합니다. 연결이 원활하지 않을 경우 [직접 수동 작성]으로 작성해주세요.' };
       }
 
+      case 'aiStartPlayerPlanJob': {
+        const playerId = String(payload.playerId || '').trim();
+        const periodKey = String(payload.periodKey || '4w').trim();
+        const requesterId = String(payload.requesterId || '').trim();
+        if (!playerId) return { ok: false, code: 'PLAYER_NOT_FOUND', error: '분석할 선수를 선택해주세요.' };
+        if (!requesterId) return { ok: false, code: 'AUTH_REQUIRED', error: '지도자 로그인 정보가 필요합니다.' };
+        const safePid = playerId.replace(/[^a-zA-Z0-9_.-]/g, '_');
+        const jobId = `fsjob_${safePid}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const nowIso = new Date().toISOString();
+        await fsClientOp(setDoc(doc(db, 'aiJobs', jobId), {
+          jobId,
+          playerId,
+          periodKey,
+          requesterId,
+          status: 'pending',
+          stage: '클라우드 분석 서버 연결 중...',
+          createdAt: nowIso,
+          updatedAt: nowIso
+        }), 4500);
+        return {
+          ok: true,
+          jobId,
+          status: 'pending',
+          stage: '클라우드 분석 서버 연결 중...',
+          _via: 'firestore-bridge'
+        };
+      }
+
+      case 'aiGetPlayerPlanJobStatus': {
+        const jobId = String(payload.jobId || '').trim();
+        if (!jobId) return { ok: false, code: 'JOB_NOT_FOUND', error: '분석 작업 ID가 없습니다.' };
+        const snap = await fsClientOp(getDoc(doc(db, 'aiJobs', jobId)), 4000);
+        if (!snap.exists()) {
+          return { ok: false, code: 'JOB_NOT_FOUND', error: '진행 중인 분석 작업을 찾을 수 없거나 만료되었습니다.' };
+        }
+        const d = snap.data() || {};
+        if (d.status === 'completed' || d.status === 'failed') {
+          if (d.status === 'completed' && d.evaluation && window.fcLocalStore?.mem?.aiEvaluations) {
+            window.fcLocalStore.mem.aiEvaluations[d.evaluation.evalId] = d.evaluation;
+            window.fcLocalStore.save('aiEvaluations');
+          }
+          deleteDoc(doc(db, 'aiJobs', jobId)).catch(() => {});
+        }
+        return {
+          ok: true,
+          jobId,
+          status: d.status || 'pending',
+          stage: d.stage || '',
+          evaluation: d.evaluation || null,
+          error: d.error || '',
+          errorCode: d.errorCode || '',
+          _via: 'firestore-bridge'
+        };
+      }
+
+      case 'aiCancelPlayerPlanJob': {
+        const jobId = String(payload.jobId || '').trim();
+        if (jobId) {
+          await fsClientOp(deleteDoc(doc(db, 'aiJobs', jobId)), 3000).catch(() => {});
+        }
+        return { ok: true };
+      }
+
       case 'listAiEvaluations': {
         const { playerId, requesterId, requesterRole } = payload;
         const isCoach = requesterRole === 'coach';
@@ -4247,6 +4323,25 @@ window.runClientApi = async function(payload) {
     }
   } catch (err) {
     console.warn('[Direct Firestore Notice - Using Local Cache Fallback]:', err.message || err);
+    const isAiBridgeAction = action === 'aiStartPlayerPlanJob' || action === 'aiGetPlayerPlanJobStatus' || action === 'aiCancelPlayerPlanJob';
+    if (isAiBridgeAction) {
+      if (action === 'aiCancelPlayerPlanJob') return { ok: true };
+      if (isQuotaOrTimeoutErr(err)) {
+        window.fcQuotaBreaker.trip(err);
+        return {
+          ok: false,
+          code: 'FIRESTORE_QUOTA_EXCEEDED',
+          detail: err.message || String(err),
+          error: '공유 AI 서버(ais-pre)에 연결할 수 없고, 클라우드 DB(Firestore) 일일 무료 읽기 한도도 초과되어 AI 브릿지를 사용할 수 없습니다. AI Studio에서 앱을 게시(Publish)하거나 AI Studio 앱 주소에서 실행해주세요.'
+        };
+      }
+      return {
+        ok: false,
+        code: 'BRIDGE_ERROR',
+        detail: err.message || String(err),
+        error: `클라우드 AI 브릿지 연결 중 오류가 발생했습니다 (${err.message || err}). [다시 시도]를 눌러주세요.`
+      };
+    }
     if (isQuotaOrTimeoutErr(err)) {
       window.fcQuotaBreaker.trip(err);
       return window.fcLocalStore.handle(payload);
@@ -4637,7 +4732,7 @@ const WRITE_ACTIONS = new Set([
   'saveDiary', 'updateDiaryMemo', 'deleteDiary', 'saveMatchEvaluation',
   'deleteMatchEvaluation', 'batchUpdateMatchMeta', 'uploadFile',
   'submitBugReport', 'replyBugReport', 'deleteBugReport', 'migrateFromSheet',
-  'aiGeneratePlayerPlan', 'aiStartPlayerPlanJob', 'aiGetPlayerPlanJobStatus',
+  'aiGeneratePlayerPlan', 'aiStartPlayerPlanJob', 'aiGetPlayerPlanJobStatus', 'aiCancelPlayerPlanJob',
   'saveAiEvaluation', 'deleteAiEvaluation'
 ]);
 const SERVER_ONLY_ADMIN_ACTIONS = new Set([
@@ -4646,7 +4741,7 @@ const SERVER_ONLY_ADMIN_ACTIONS = new Set([
   'setPermission', 'deleteUser', 'logout'
 ]);
 const AI_SERVER_ONLY_ACTIONS = new Set([
-  'aiGeneratePlayerPlan', 'aiStartPlayerPlanJob', 'aiGetPlayerPlanJobStatus'
+  'aiGeneratePlayerPlan', 'aiStartPlayerPlanJob', 'aiGetPlayerPlanJobStatus', 'aiCancelPlayerPlanJob'
 ]);
 const SERVER_REQUIRED_ACTIONS = new Set([
   ...SERVER_ONLY_ADMIN_ACTIONS,
@@ -4817,8 +4912,9 @@ async function api(payload, silent){
       // Tier 1: Dedicated Unlimited Server DB Engine (/api/pdp/:action -> /api)
       const isStaticHost = isStaticHostOrigin();
       const isAiAction = AI_SERVER_ONLY_ACTIONS.has(action);
+      const isFirestoreBridgeJobAction = (action === 'aiGetPlayerPlanJobStatus' || action === 'aiCancelPlayerPlanJob') && String(payload.jobId || '').startsWith('fsjob_');
       const pdpLocalUrl = action ? `/api/pdp/${encodeURIComponent(action)}` : '/api/pdp';
-      const canTryServer = forceServer || activeBackendTier !== 'direct' || Date.now() >= directFallbackUntil;
+      const canTryServer = !isFirestoreBridgeJobAction && (forceServer || activeBackendTier !== 'direct' || Date.now() >= directFallbackUntil);
       const tierTimeout = isAiAction ? 15000 : (forceServer ? 10000 : 6500);
       let lastServerErrData = null;
       let lastServerErrMsg = '';
@@ -4858,7 +4954,7 @@ async function api(payload, silent){
       const isRunAppOrigin = window.location.hostname.endsWith('.run.app') || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
       if (canTryServer && !sawAuthRedirect && (isAiAction || Date.now() >= cloudPdpBlockedUntil) && (isStaticHost || (!isRunAppOrigin && window.location.origin !== SHARED_CLOUD_ORIGIN))) {
         const remoteUrls = [`${SHARED_CLOUD_ORIGIN}/api/pdp/${encodeURIComponent(action)}`];
-        const remoteTimeout = isAiAction ? 12000 : (isStaticHost ? 2800 : (forceServer ? 7500 : 4500));
+        const remoteTimeout = isAiAction ? 6000 : (isStaticHost ? 2800 : (forceServer ? 7500 : 4500));
         for (const remoteUrl of remoteUrls) {
           if (!isStaticHost && remoteUrl.startsWith(window.location.origin)) continue;
           try {
@@ -4890,8 +4986,7 @@ async function api(payload, silent){
         }
       }
 
-      // AI 전용 서버 요청 실패 시 Tier 3 일반 폴백으로 덮어쓰지 않고 정확한 원인 코드·메시지 반환
-      if (isAiAction) {
+      const buildAiHttpConnectError = () => {
         if (sawAuthRedirect) {
           return {
             ok: false,
@@ -4917,7 +5012,7 @@ async function api(payload, silent){
             ok: false,
             code: 'SERVER_TIMEOUT',
             detail: lastServerErrMsg,
-            error: 'AI 분석 서버 연결 응답 시간이 초과되었습니다(12초). 서버가 시작 중일 수 있으니 잠시 후 [다시 시도]를 눌러주세요.'
+            error: 'AI 분석 서버 연결 응답 시간이 초과되었습니다. 잠시 후 [다시 시도]를 눌러주세요.'
           };
         }
         if (String(lastServerErrMsg).includes('STATUS_5') || String(lastServerErrMsg).includes('INVALID_JSON')) {
@@ -4936,22 +5031,22 @@ async function api(payload, silent){
             ? `외부 정적 주소에서 공유 AI 서버(ais-pre)로 연결하지 못했습니다 (${lastServerErrMsg || '네트워크 또는 CORS 차단'}). 인터넷 연결 및 공유 서버 배포 상태를 확인한 뒤 [다시 시도]를 눌러주세요.`
             : `AI 분석 서버(/api/pdp)에 연결하지 못했습니다 (${lastServerErrMsg || '네트워크 오류'}). 잠시 후 [다시 시도]를 눌러주세요.`
         };
-      }
+      };
 
-      // 동일 .run.app 세션 만료(302 인증 리다이렉트) 시에만 새로고침 안내 (배포된 정적 사이트 등은 Firestore 직결 엔진으로 즉시 진행)
-      if (sawAuthRedirect && isServerRequired) {
+      // 동일 .run.app 세션 만료(302 인증 리다이렉트) 시에만 새로고침 안내 (배포된 정적 사이트 등은 Firestore 브릿지/직결 엔진으로 즉시 진행)
+      if (sawAuthRedirect && isServerRequired && !isAiAction) {
         return {
           ok: false,
           error: '브라우저 접속 인증 세션이 만료되었습니다. 페이지 새로고침(F5 또는 Ctrl+Shift+R) 후 다시 시도해주세요.'
         };
       }
 
-      // Tier 3: Direct Client Firestore Mode (배포된 정적 사이트 및 서버 우회 시 관리자/선수 계정 포함 전체 기능 동일 제공)
+      // Tier 3: Direct Client Firestore Mode (외부 정적 호스트의 AI 브릿지 작업 포함)
       activeBackendTier = 'direct';
       directFallbackUntil = Date.now() + 15000;
 
-      // 서킷 브레이커가 이미 열려 있으면 대기 없이 즉시 로컬 캐시 폴백 반환
-      if (window.fcQuotaBreaker && window.fcQuotaBreaker.isOpen()) {
+      // 서킷 브레이커가 이미 열려 있으면 대기 없이 즉시 로컬 캐시 폴백 반환 (단 AI 작업 제외)
+      if (!isAiAction && window.fcQuotaBreaker && window.fcQuotaBreaker.isOpen()) {
         const fb = await fallbackToLocal('FIRESTORE_CIRCUIT_OPEN');
         if (fb) return fb;
       }
@@ -4975,16 +5070,36 @@ async function api(payload, silent){
               reject(err);
             }, clientTimeoutMs))
           ]);
+          if (isAiAction) {
+            if (res && res.ok) return finalizeSuccess(res);
+            if (action === 'aiGeneratePlayerPlan') return buildAiHttpConnectError();
+            return res || buildAiHttpConnectError();
+          }
           if (res && res.ok === false && window.isQuotaOrTimeoutErr && window.isQuotaOrTimeoutErr(res.error)) {
             const fb = await fallbackToLocal(res.error);
             if (fb) return fb;
           }
           return finalizeSuccess(res);
         } catch (clientErr) {
+          if (isAiAction) {
+            if (window.isQuotaOrTimeoutErr && window.isQuotaOrTimeoutErr(clientErr)) {
+              return {
+                ok: false,
+                code: 'FIRESTORE_QUOTA_EXCEEDED',
+                detail: clientErr.message || String(clientErr),
+                error: '공유 AI 서버(ais-pre)에 연결할 수 없고, 클라우드 DB(Firestore) 일일 무료 읽기 한도도 초과되어 AI 브릿지를 사용할 수 없습니다. AI Studio에서 앱을 게시(Publish)하거나 AI Studio 앱 주소에서 실행해주세요.'
+              };
+            }
+            return buildAiHttpConnectError();
+          }
           const fb = await fallbackToLocal(clientErr);
           if (fb) return fb;
           return { ok: false, error: clientErr.message || '데이터베이스 처리 오류' };
         }
+      }
+
+      if (isAiAction) {
+        return buildAiHttpConnectError();
       }
 
       const fb = await fallbackToLocal('NO_BACKEND_AVAILABLE');
@@ -9733,7 +9848,8 @@ async function generateAiEvaluationForCurrentPlayer() {
     const startRes = await callAdminApi({
       action: 'aiStartPlayerPlanJob',
       playerId: targetPlayerId,
-      periodKey: aiSelectedPeriod
+      periodKey: aiSelectedPeriod,
+      requesterId: currentUser ? currentUser.id : ''
     }, () => generateAiEvaluationForCurrentPlayer());
 
     if (!startRes) {
@@ -9758,14 +9874,17 @@ async function generateAiEvaluationForCurrentPlayer() {
     }
 
     const jobId = startRes.jobId;
+    const isBridgeJob = startRes._via === 'firestore-bridge' || String(jobId).startsWith('fsjob_');
     aiProgressText = startRes.stage || '주기화 일지·경기 기록을 분석하고 있습니다...';
     aiProgressElapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
     updateAiActionUiState();
 
     const maxPollMs = 45000;
+    const bridgePickupLimitMs = 12000;
+    let bridgePickedUp = !isBridgeJob;
     let pollFailures = 0;
     while (Date.now() - startedAt < maxPollMs) {
-      await new Promise(r => setTimeout(r, 1200));
+      await new Promise(r => setTimeout(r, isBridgeJob ? 1000 : 1200));
       if (currentPlayerId !== targetPlayerId) {
         loading(false);
         aiIsGenerating = false;
@@ -9778,7 +9897,8 @@ async function generateAiEvaluationForCurrentPlayer() {
         jobId
       }, null);
 
-      aiProgressElapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+      const elapsedMs = Date.now() - startedAt;
+      aiProgressElapsedSec = Math.max(1, Math.round(elapsedMs / 1000));
 
       if (!pollRes) {
         loading(false);
@@ -9789,9 +9909,12 @@ async function generateAiEvaluationForCurrentPlayer() {
       }
 
       if (!pollRes.ok) {
-        const fatal = pollRes.code === 'JOB_NOT_FOUND' || pollRes.code === 'AUTH_REQUIRED' || pollRes.code === 'SERVER_NOT_PUBLISHED';
+        const fatal = pollRes.code === 'JOB_NOT_FOUND' || pollRes.code === 'AUTH_REQUIRED' || pollRes.code === 'SERVER_NOT_PUBLISHED' || pollRes.code === 'FIRESTORE_QUOTA_EXCEEDED' || pollRes.code === 'BRIDGE_ERROR';
         pollFailures += 1;
         if (fatal || pollFailures >= 3) {
+          if (isBridgeJob) {
+            await api({ action: 'aiCancelPlayerPlanJob', jobId }, true).catch(() => {});
+          }
           loading(false);
           aiIsGenerating = false;
           aiProgressText = '';
@@ -9808,7 +9931,24 @@ async function generateAiEvaluationForCurrentPlayer() {
       }
 
       pollFailures = 0;
+      if (pollRes.status !== 'pending') {
+        bridgePickedUp = true;
+      }
       if (pollRes.stage) aiProgressText = pollRes.stage;
+
+      if (!bridgePickedUp && elapsedMs >= bridgePickupLimitMs) {
+        await api({ action: 'aiCancelPlayerPlanJob', jobId }, true).catch(() => {});
+        loading(false);
+        aiIsGenerating = false;
+        aiProgressText = '';
+        aiLastError = {
+          playerId: targetPlayerId,
+          code: 'AI_WORKER_UNAVAILABLE',
+          message: '공유 AI 서버(ais-pre)가 아직 배포되지 않았고, 대기 중인 백엔드 분석 서버도 응답하지 않습니다. AI Studio 앱을 열거나 공유·배포(Publish)한 뒤 [다시 시도]를 눌러주세요.'
+        };
+        updateAiActionUiState();
+        return;
+      }
 
       if (pollRes.status === 'completed' && pollRes.evaluation) {
         loading(false);
@@ -11585,6 +11725,14 @@ async function deleteBugReportAction(reportId) {
    - 배너 버전(id) 변경 시 기존 7일 안보기와 무관하게 새 공지 즉시 노출
    ========================================================================== */
 const UPDATES = [
+  {
+    id: 'v2.2.4',
+    date: '2026-12-28',
+    changes: [
+      'GitHub Pages 등 외부 정적 웹 주소에서 공유 서버(ais-pre) 직접 연결이 불가한 경우에도 클라우드 DB 작업 브릿지를 통해 AI 종합 분석이 자동 실행되도록 지원',
+      '대기 작업 타임아웃 정리 및 백엔드 미응답 시 정확한 안내·1클릭 [다시 시도] 제공'
+    ]
+  },
   {
     id: 'v2.2.3',
     date: '2026-12-28',

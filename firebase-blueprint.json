@@ -120,6 +120,25 @@
         "updatedAt": { "type": "string", "description": "Last update ISO timestamp" }
       },
       "required": ["evalId", "playerId", "status", "summary", "direction"]
+    },
+    "AiJob": {
+      "title": "AiJob",
+      "description": "Bridge queue for asynchronous AI evaluation generation requests from static clients",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "description": "Unique job identifier" },
+        "playerId": { "type": "string", "description": "Target player ID" },
+        "requesterId": { "type": "string", "description": "Coach or admin user ID requesting analysis" },
+        "periodKey": { "type": "string", "enum": ["4w", "8w", "all"], "description": "Analysis window" },
+        "status": { "type": "string", "enum": ["pending", "running", "completed", "failed"], "description": "Job status" },
+        "stage": { "type": "string", "description": "Human-readable progress stage" },
+        "evaluation": { "type": "object", "description": "Generated AI evaluation draft record" },
+        "error": { "type": "string", "description": "Failure message if failed" },
+        "errorCode": { "type": "string", "description": "Machine-readable failure code" },
+        "createdAt": { "type": "string", "description": "ISO creation timestamp" },
+        "updatedAt": { "type": "string", "description": "ISO update timestamp" }
+      },
+      "required": ["jobId", "playerId", "requesterId", "status"]
     }
   },
   "firestore": {
@@ -146,6 +165,10 @@
     "/aiEvaluations/{evalId}": {
       "schema": { "$ref": "#/entities/AiEvaluation" },
       "description": "Collection of coach-reviewed AI evaluations and development goals"
+    },
+    "/aiJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/AiJob" },
+      "description": "Asynchronous AI evaluation job queue for static web clients"
     }
   }
 }
