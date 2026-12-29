@@ -209,7 +209,12 @@ async function syncPlayerRecordsFromFirestore(playerId) {
   } catch (e) {}
 }
 
-async function executePlayerAiPlanGeneration({ ai, playerId, aggregated, requestedBy }) {
+async function executePlayerAiPlanGeneration({ ai, playerId, aggregated, requestedBy, modelMode = 'fast' }) {
+  const isDeepMode = String(modelMode || '').trim() === 'deep';
+  const modelName = isDeepMode ? 'gemini-helium' : 'gemini-3.5-flash-lite';
+  const thinkingLevel = isDeepMode ? 'low' : 'minimal';
+  const modelLabel = isDeepMode ? 'Gemini AI 정밀 분석 (Helium)' : 'Gemini AI 빠른 분석 (Flash-Lite)';
+
   const aiSchema = {
     type: 'object',
     properties: {
@@ -261,10 +266,10 @@ async function executePlayerAiPlanGeneration({ ai, playerId, aggregated, request
 
   try {
     const interaction = await ai.interactions.create({
-      model: 'gemini-3.5-flash-lite',
+      model: modelName,
       input: userPrompt,
       system_instruction: systemInstruction,
-      generation_config: { thinking_level: 'minimal' },
+      generation_config: { thinking_level: thinkingLevel },
       store: false,
       response_format: {
         type: 'text',
@@ -300,6 +305,8 @@ async function executePlayerAiPlanGeneration({ ai, playerId, aggregated, request
       direction: String(parsed?.direction || '').trim(),
       recommendedGoals,
       coachNote: String(parsed?.coachNote || '').trim(),
+      engine: modelName,
+      modelLabel,
       metricsSnapshot: aggregated.metricsSnapshot,
       generatedAt: nowIso,
       generatedBy: requestedBy,
@@ -360,6 +367,7 @@ async function processFirestoreAiJob(jobId, rawData) {
     const requesterId = String(rawData.requesterId || '').trim();
     const playerId = String(rawData.playerId || '').trim();
     const periodKey = String(rawData.periodKey || '4w').trim();
+    const modelMode = String(rawData.modelMode || 'fast').trim();
 
     let reqUser = requesterId ? serverCache.users[requesterId] : null;
     if (!reqUser && requesterId && !circuitBreaker.check()) {
@@ -431,7 +439,8 @@ async function processFirestoreAiJob(jobId, rawData) {
       ai,
       playerId,
       aggregated,
-      requestedBy: requesterId
+      requestedBy: requesterId,
+      modelMode
     });
 
     if (result.ok && result.evaluation) {
@@ -2723,6 +2732,7 @@ async function handleApiRequest(req, res) {
 
         const playerId = String(payload.playerId || '').trim();
         const periodKey = String(payload.periodKey || '4w').trim();
+        const modelMode = String(payload.modelMode || 'fast').trim();
         await syncPlayerRecordsFromFirestore(playerId);
 
         if (!playerId || !serverCache.users[playerId]) {
@@ -2771,7 +2781,8 @@ async function handleApiRequest(req, res) {
             ai,
             playerId,
             aggregated,
-            requestedBy: session.user.id
+            requestedBy: session.user.id,
+            modelMode
           });
           job.updatedAt = Date.now();
           if (result.ok && result.evaluation) {
@@ -2837,6 +2848,7 @@ async function handleApiRequest(req, res) {
 
         const playerId = String(payload.playerId || '').trim();
         const periodKey = String(payload.periodKey || '4w').trim();
+        const modelMode = String(payload.modelMode || 'fast').trim();
         await syncPlayerRecordsFromFirestore(playerId);
 
         if (!playerId || !serverCache.users[playerId]) {
@@ -2865,7 +2877,8 @@ async function handleApiRequest(req, res) {
           ai,
           playerId,
           aggregated,
-          requestedBy: session.user.id
+          requestedBy: session.user.id,
+          modelMode
         });
         return res.json(result.ok ? { ...result, _engine: 'pdp-server-db' } : result);
       }
@@ -2943,6 +2956,8 @@ async function handleApiRequest(req, res) {
           direction: String(ev.direction || '').trim(),
           recommendedGoals,
           coachNote: String(ev.coachNote || '').trim(),
+          engine: String(ev.engine || existing.engine || 'manual').trim(),
+          modelLabel: String(ev.modelLabel || existing.modelLabel || '').trim(),
           metricsSnapshot: ev.metricsSnapshot || existing.metricsSnapshot || aggregatePlayerTrainingAndMatchData(playerId, ev.periodKey || '4w').metricsSnapshot,
           generatedAt: existing.generatedAt || ev.generatedAt || nowIso,
           generatedBy: existing.generatedBy || ev.generatedBy || session.user.id,

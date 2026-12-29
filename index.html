@@ -2260,8 +2260,20 @@ const LS_KEYS = {
   diaries: 'tj_cache_diaries_v1',
   matches: 'tj_cache_matches_v1',
   bugReports: 'tj_cache_bugreports_v1',
-  aiEvaluations: 'tj_cache_aievals_v1'
+  aiEvaluations: 'tj_cache_aievals_v1',
+  syncMeta: 'tj_cache_sync_meta_v1'
 };
+const BULK_FS_SYNC_TTL_MS = 3 * 60 * 1000;
+const USERS_FS_SYNC_TTL_MS = 2 * 60 * 1000;
+
+function getBulkSyncMeta() {
+  return safeReadLS(LS_KEYS.syncMeta, { getAllDataAt: 0, listUsersAt: 0 });
+}
+
+function setBulkSyncMeta(patch) {
+  const cur = getBulkSyncMeta();
+  safeWriteLS(LS_KEYS.syncMeta, { ...cur, ...patch });
+}
 
 function safeReadLS(key, fallback = {}) {
   try {
@@ -3431,13 +3443,18 @@ window.runClientApi = async function(payload) {
       }
 
       case 'listUsers': {
-        const snap = await fsClientOp(getDocs(collection(db, 'users')));
+        const meta = getBulkSyncMeta();
+        if (!payload.forceRefresh && Object.keys(window.fcLocalStore.mem.users || {}).length > 0 && Date.now() - (meta.listUsersAt || 0) < USERS_FS_SYNC_TTL_MS) {
+          return window.fcLocalStore.handle({ action: 'listUsers' });
+        }
+        const snap = await fsClientOp(getDocs(query(collection(db, 'users'), limit(250))));
         const users = [];
         snap.forEach(d => {
           users.push(sanitizeClientUser(d.data()));
         });
         result = { ok: true, users };
         window.fcLocalStore.syncFromResponse(payload, result);
+        setBulkSyncMeta({ listUsersAt: Date.now() });
         return result;
       }
 
@@ -3854,9 +3871,9 @@ window.runClientApi = async function(payload) {
         const { playerId, type } = payload;
         let q;
         if (type) {
-          q = query(collection(db, 'entries'), where('playerId', '==', playerId), where('type', '==', type));
+          q = query(collection(db, 'entries'), where('playerId', '==', playerId), where('type', '==', type), limit(120));
         } else {
-          q = query(collection(db, 'entries'), where('playerId', '==', playerId));
+          q = query(collection(db, 'entries'), where('playerId', '==', playerId), limit(120));
         }
         const snap = await fsClientOp(getDocs(q));
         const entries = [];
@@ -3898,7 +3915,7 @@ window.runClientApi = async function(payload) {
 
       case 'listDiary': {
         const { playerId } = payload;
-        const q = query(collection(db, 'diaries'), where('playerId', '==', playerId));
+        const q = query(collection(db, 'diaries'), where('playerId', '==', playerId), limit(80));
         const snap = await fsClientOp(getDocs(q));
         const diary = [];
         snap.forEach(d => {
@@ -3947,7 +3964,9 @@ window.runClientApi = async function(payload) {
       case 'listMatchEvaluations': {
         const { playerId, requesterId, requesterRole } = payload;
         const effectivePlayerId = requesterRole === 'player' ? (requesterId || playerId) : (playerId || '');
-        let q = effectivePlayerId ? query(collection(db, 'matchEvaluations'), where('playerId', '==', effectivePlayerId)) : collection(db, 'matchEvaluations');
+        let q = effectivePlayerId
+          ? query(collection(db, 'matchEvaluations'), where('playerId', '==', effectivePlayerId), limit(120))
+          : query(collection(db, 'matchEvaluations'), limit(250));
         const snap = await fsClientOp(getDocs(q));
         const matches = [];
         snap.forEach(d => {
@@ -3985,7 +4004,14 @@ window.runClientApi = async function(payload) {
       }
 
       case 'getAllData': {
-        const matchesSnap = await fsClientOp(getDocs(collection(db, 'matchEvaluations')), 2600);
+        const syncMeta = getBulkSyncMeta();
+        const hasWarmCache = Object.keys(window.fcLocalStore.mem.users || {}).length > 0 &&
+          Object.keys(window.fcLocalStore.mem.entries || {}).length > 0;
+        if (!payload.forceRefresh && hasWarmCache && Date.now() - (syncMeta.getAllDataAt || 0) < BULK_FS_SYNC_TTL_MS) {
+          return window.fcLocalStore.handle({ action: 'getAllData' });
+        }
+
+        const matchesSnap = await fsClientOp(getDocs(query(collection(db, 'matchEvaluations'), limit(300))), 2600);
         const matches = [];
         matchesSnap.forEach(d => {
           const item = d.data();
@@ -3998,16 +4024,16 @@ window.runClientApi = async function(payload) {
         matches.sort((a, b) => new Date(b.matchDate || b.createdAt) - new Date(a.matchDate || a.createdAt));
         window.fcLocalStore.syncFromResponse(payload, { ok: true, matches });
 
-        const hasCachedDiaries = Object.keys(window.fcLocalStore.mem.diaries || {}).length > 0;
-        const tasks = [
-          fsClientOp(getDocs(collection(db, 'users')), 2600),
-          fsClientOp(getDocs(collection(db, 'entries')), 2600),
-          fsClientOp(getDocs(collection(db, 'aiEvaluations')), 2600)
-        ];
-        if (!hasCachedDiaries) {
-          tasks.push(fsClientOp(getDocs(collection(db, 'diaries')), 3000));
+        // diaries는 699+건 전체 스캔 시 무료 읽기 한도를 급격히 소모하므로 GAS/로컬 캐시와 선수별 조회(listDiary)로만 동기화
+        if (Object.keys(window.fcLocalStore.mem.diaries || {}).length === 0) {
+          await window.fcLocalStore.ensureSeededFromGAS();
         }
-        const [usersSettled, entriesSettled, aiSettled, diariesSettled] = await Promise.allSettled(tasks);
+        const tasks = [
+          fsClientOp(getDocs(query(collection(db, 'users'), limit(250))), 2600),
+          fsClientOp(getDocs(query(collection(db, 'entries'), limit(500))), 2600),
+          fsClientOp(getDocs(query(collection(db, 'aiEvaluations'), limit(200))), 2600)
+        ];
+        const [usersSettled, entriesSettled, aiSettled] = await Promise.allSettled(tasks);
 
         let users = Object.values(window.fcLocalStore.mem.users || {}).map(sanitizeClientUser);
         if (usersSettled && usersSettled.status === 'fulfilled') {
@@ -4043,18 +4069,11 @@ window.runClientApi = async function(payload) {
           aiEvaluations.sort((a, b) => new Date(b.updatedAt || b.publishedAt || b.generatedAt || 0) - new Date(a.updatedAt || a.publishedAt || a.generatedAt || 0));
         }
 
-        let diaries = Object.values(window.fcLocalStore.mem.diaries || {});
-        if (diariesSettled && diariesSettled.status === 'fulfilled') {
-          diaries = [];
-          diariesSettled.value.forEach(d => {
-            const item = d.data();
-            if (item.date) item.date = formatDateLocal(item.date);
-            diaries.push(item);
-          });
-        }
+        const diaries = Object.values(window.fcLocalStore.mem.diaries || {});
 
         result = { ok: true, users, entries, matches, diaries, aiEvaluations };
         window.fcLocalStore.syncFromResponse(payload, result);
+        setBulkSyncMeta({ getAllDataAt: Date.now(), listUsersAt: Date.now() });
         return result;
       }
 
@@ -4200,6 +4219,7 @@ window.runClientApi = async function(payload) {
       case 'aiStartPlayerPlanJob': {
         const playerId = String(payload.playerId || '').trim();
         const periodKey = String(payload.periodKey || '4w').trim();
+        const modelMode = String(payload.modelMode || 'fast').trim();
         const requesterId = String(payload.requesterId || '').trim();
         if (!playerId) return { ok: false, code: 'PLAYER_NOT_FOUND', error: '분석할 선수를 선택해주세요.' };
         if (!requesterId) return { ok: false, code: 'AUTH_REQUIRED', error: '지도자 로그인 정보가 필요합니다.' };
@@ -4210,6 +4230,7 @@ window.runClientApi = async function(payload) {
           jobId,
           playerId,
           periodKey,
+          modelMode,
           requesterId,
           status: 'pending',
           stage: '클라우드 분석 서버 연결 중...',
@@ -4269,8 +4290,8 @@ window.runClientApi = async function(payload) {
           return { ok: true, evaluations: [] };
         }
         const q = effectivePlayerId
-          ? query(collection(db, 'aiEvaluations'), where('playerId', '==', effectivePlayerId))
-          : collection(db, 'aiEvaluations');
+          ? query(collection(db, 'aiEvaluations'), where('playerId', '==', effectivePlayerId), limit(60))
+          : query(collection(db, 'aiEvaluations'), limit(150));
         const snap = await fsClientOp(getDocs(q));
         const evaluations = [];
         snap.forEach(d => {
@@ -4750,7 +4771,13 @@ const SERVER_REQUIRED_ACTIONS = new Set([
 ]);
 const inFlightReadRequests = new Map();
 const clientReadCache = new Map();
-const CLIENT_READ_TTL_MS = 4000; // 4초 내 동일 조회 중복 호출 방지 (타 기기 실시간 동기화 유지)
+const CLIENT_READ_TTL_MS = 15000; // 단일 선수/목록 조회 15초 캐시
+const BULK_READ_TTL_MS = 120000; // getAllData / listUsers 2분 캐시 (불필요한 DB 반복 조회 차단)
+const BULK_READ_ACTIONS = new Set(['getAllData', 'listUsers']);
+const FULL_INVALIDATE_ACTIONS = new Set([
+  'register', 'setRoleAndApprove', 'setPermission', 'deleteUser', 'adminUpdateUser',
+  'adminBatchArchive', 'adminCreateUser', 'migrateFromSheet', 'batchUpdateEntryMeta', 'batchUpdateMatchMeta'
+]);
 
 function getEntrySnapshotStr(entry) {
   if (!entry) return '';
@@ -4799,15 +4826,34 @@ async function api(payload, silent){
   const forceServer = isServerRequired || action === 'login';
   const reqKey = isRead ? JSON.stringify(payload) : '';
 
-  // 쓰기 또는 서버 전용 변경 요청 시 클라이언트 메모리 캐시 즉시 무효화
+  // 단건 저장/삭제 시 전체 목록(getAllData/listUsers)까지 전부 비우지 않고 해당 도메인 캐시만 선택 무효화
   if (isWrite || isServerRequired) {
-    clientReadCache.clear();
+    if (FULL_INVALIDATE_ACTIONS.has(action)) {
+      clientReadCache.clear();
+      setBulkSyncMeta({ getAllDataAt: 0, listUsersAt: 0 });
+    } else if (!AI_SERVER_ONLY_ACTIONS.has(action)) {
+      for (const k of Array.from(clientReadCache.keys())) {
+        try {
+          const parsedK = JSON.parse(k);
+          if (!BULK_READ_ACTIONS.has(parsedK?.action)) {
+            clientReadCache.delete(k);
+          }
+        } catch (e) {
+          clientReadCache.delete(k);
+        }
+      }
+      // getAllData 캐시도 최신 로컬 스토어 변경사항을 반영할 수 있도록 무효화하되, listUsers는 유지
+      for (const k of Array.from(clientReadCache.keys())) {
+        if (k.includes('"getAllData"')) clientReadCache.delete(k);
+      }
+    }
   }
 
-  // 단발성 조회 시 4초 이내 동일 요청 캐시 반환
-  if (isRead && reqKey && clientReadCache.has(reqKey)) {
+  // 단발성 조회 및 전체 조회 캐시 반환
+  if (isRead && reqKey && !payload.forceRefresh && clientReadCache.has(reqKey)) {
     const cached = clientReadCache.get(reqKey);
-    if (Date.now() - cached.ts < CLIENT_READ_TTL_MS) {
+    const ttl = BULK_READ_ACTIONS.has(action) ? BULK_READ_TTL_MS : CLIENT_READ_TTL_MS;
+    if (Date.now() - cached.ts < ttl) {
       if (!silent) loading(false);
       return JSON.parse(JSON.stringify(cached.data));
     }
@@ -9115,6 +9161,7 @@ async function openDashboardAiReport(playerId, playerName) {
 let aiEvalListCache = {};
 let aiCurrentEval = null;
 let aiSelectedPeriod = '4w';
+let aiSelectedEngine = 'gemini-fast'; // 'gemini-fast' | 'gemini-deep' | 'local-builtin'
 let aiIsGenerating = false;
 let aiProgressText = '';
 let aiProgressElapsedSec = 0;
@@ -9122,6 +9169,17 @@ let aiLastError = null;
 let aiEvidenceFilter = 'all';
 let aiEvidenceExpanded = false;
 let aiLatestSnapshot = null;
+
+function getAiEngineBadgeText(ev) {
+  if (!ev) return '';
+  if (ev.modelLabel) return ev.modelLabel;
+  const eng = String(ev.engine || '').trim();
+  if (eng === 'local-builtin') return '내장 퍼포먼스 엔진';
+  if (eng === 'gemini-helium') return 'Gemini 정밀 분석';
+  if (eng === 'gemini-3.5-flash-lite') return 'Gemini 빠른 분석';
+  if (eng === 'manual') return '지도자 수동 작성';
+  return ev.evalId ? '저장된 평가' : '';
+}
 
 const AI_STANDARD_ENTRY_DAYS = ['월', '화', '수', '목', '금', '토', '경기'];
 const AI_DAY_STATUS_LABELS = { gym: '헬스장', rest: '휴식', injury: '부상' };
@@ -9574,11 +9632,12 @@ function renderAiStatusSlotHtml(playerId) {
   if (aiLastError && aiLastError.playerId === playerId && aiLastError.message) {
     return `<div id="aiGenerateErrorBox" class="ai-error-banner" role="alert">
       <div>
-        <div class="ai-error-title">AI 종합 분석 실패${aiLastError.code ? ' (' + esc(aiLastError.code) + ')' : ''}</div>
+        <div class="ai-error-title">클라우드 AI 분석 연결 불가${aiLastError.code ? ' (' + esc(aiLastError.code) + ')' : ''}</div>
         <div class="ai-error-desc">${esc(aiLastError.message)}</div>
       </div>
       <div class="ai-error-actions">
-        <button type="button" class="btn-inline btn-inline-red" onclick="generateAiEvaluationForCurrentPlayer()"><i class="fa fa-rotate-right"></i> 다시 시도</button>
+        <button type="button" class="btn-inline btn-inline-red" onclick="generateBuiltInAnalysisForCurrentPlayer()"><i class="fa fa-bolt"></i> 내장 엔진으로 즉시 초안 생성</button>
+        <button type="button" class="btn-inline" onclick="generateAiEvaluationForCurrentPlayer()"><i class="fa fa-rotate-right"></i> 다시 시도</button>
         <button type="button" class="btn-inline" onclick="startManualAiEvaluation()"><i class="fa fa-pen"></i> 직접 수동 작성</button>
       </div>
     </div>`;
@@ -9590,9 +9649,13 @@ function updateAiActionUiState() {
   const btn = document.getElementById('btnRunAiGenerate');
   if (btn) {
     btn.disabled = aiIsGenerating;
-    btn.innerHTML = aiIsGenerating
-      ? '<i class="fa fa-spinner fa-spin"></i> AI 분석 생성 중...'
-      : '<i class="fa fa-chart-line"></i> AI 종합 분석 생성';
+    if (aiIsGenerating) {
+      btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> 분석 생성 중...';
+    } else if (aiSelectedEngine === 'local-builtin') {
+      btn.innerHTML = '<i class="fa fa-bolt"></i> 내장 엔진 즉시 분석';
+    } else {
+      btn.innerHTML = '<i class="fa fa-chart-line"></i> AI 종합 분석 생성';
+    }
   }
   const slot = document.getElementById('aiStatusSlot');
   if (slot) {
@@ -9622,11 +9685,14 @@ function renderCoachAiWorkspace(playerId, playerName, list, snapshot) {
   const cats = (JOURNAL_TYPES[cycleType] || JOURNAL_TYPES.pass).categories;
   const weeklyTargets = Array.isArray(draft.recommendedGoals?.weeklyTargets) ? draft.recommendedGoals.weeklyTargets : ['', '', '', '', ''];
   const isPublished = draft.status === 'published';
+  const engineBadge = getAiEngineBadgeText(draft);
   const statusLine = draft.evalId
     ? (isPublished
-      ? `<span style="color:#16a34a; font-weight:800;">선수에게 반영됨</span> · ${esc(formatDateLocal(draft.publishedAt || draft.updatedAt))}`
-      : `<span style="color:#b45309; font-weight:800;">작성 초안 (선수 미노출)</span> · ${esc(formatDateLocal(draft.updatedAt || draft.generatedAt))}`)
-    : `<span style="color:#64748b; font-weight:700;">새 평가 작성 중</span>`;
+      ? `<span style="color:#16a34a; font-weight:800;">선수에게 반영됨</span>${engineBadge ? ` · <span style="color:#475569;">${esc(engineBadge)}</span>` : ''} · ${esc(formatDateLocal(draft.publishedAt || draft.updatedAt))}`
+      : `<span style="color:#b45309; font-weight:800;">작성 초안 (선수 미노출)</span>${engineBadge ? ` · <span style="color:#475569;">${esc(engineBadge)}</span>` : ''} · ${esc(formatDateLocal(draft.updatedAt || draft.generatedAt))}`)
+    : (engineBadge
+      ? `<span style="color:#0284c7; font-weight:800;">${esc(engineBadge)} 초안 생성됨 (저장 전)</span>`
+      : `<span style="color:#64748b; font-weight:700;">새 평가 작성 중</span>`);
 
   const cycleRowsHtml = ['pass', 'touch', 'dribble'].map(t => {
     const c = snapshot.cycles[t];
@@ -9647,7 +9713,7 @@ function renderCoachAiWorkspace(playerId, playerName, list, snapshot) {
       <div style="display:flex; align-items:center; gap:12px;">
         ${photo ? `<img src="${photo}" referrerpolicy="no-referrer" style="width:44px; height:44px; border-radius:50%; object-fit:cover; border:2px solid #e2e8f0;">` : ''}
         <div>
-          <h2 style="margin:0; font-size:19px; font-weight:900; color:#0f172a;">${esc(playerName)} · AI 종합 평가 및 목표 설정</h2>
+          <h2 style="margin:0; font-size:19px; font-weight:900; color:#0f172a;">${esc(playerName)} · 종합 평가 및 목표 설정</h2>
           <div style="font-size:12px; color:#64748b; margin-top:3px;">${metaParts ? metaParts + ' · ' : ''}주기화 일지와 경기 평가 수치·작성 글 전체 기반 (포토 일지 제외)</div>
         </div>
       </div>
@@ -9657,8 +9723,13 @@ function renderCoachAiWorkspace(playerId, playerName, list, snapshot) {
           <option value="8w" ${aiSelectedPeriod === '8w' ? 'selected' : ''}>최근 8주</option>
           <option value="all" ${aiSelectedPeriod === 'all' ? 'selected' : ''}>전체 기록</option>
         </select>
+        <select id="aiEngineSelect" onchange="onAiEngineChange(this.value)" aria-label="분석 엔진 선택">
+          <option value="gemini-fast" ${aiSelectedEngine === 'gemini-fast' ? 'selected' : ''}>AI 빠른 분석 (Flash-Lite)</option>
+          <option value="gemini-deep" ${aiSelectedEngine === 'gemini-deep' ? 'selected' : ''}>AI 정밀 분석 (Helium)</option>
+          <option value="local-builtin" ${aiSelectedEngine === 'local-builtin' ? 'selected' : ''}>내장 분석 엔진 (무제한 · 즉시)</option>
+        </select>
         <button class="btn-inline btn-inline-red" id="btnRunAiGenerate" onclick="generateAiEvaluationForCurrentPlayer()" ${aiIsGenerating ? 'disabled' : ''}>
-          <i class="fa ${aiIsGenerating ? 'fa-spinner fa-spin' : 'fa-chart-line'}"></i> ${aiIsGenerating ? 'AI 분석 생성 중...' : 'AI 종합 분석 생성'}
+          <i class="fa ${aiIsGenerating ? 'fa-spinner fa-spin' : (aiSelectedEngine === 'local-builtin' ? 'fa-bolt' : 'fa-chart-line')}"></i> ${aiIsGenerating ? '분석 생성 중...' : (aiSelectedEngine === 'local-builtin' ? '내장 엔진 즉시 분석' : 'AI 종합 분석 생성')}
         </button>
         <button class="btn-inline" onclick="startManualAiEvaluation()">
           <i class="fa fa-pen"></i> 직접 수동 작성
@@ -9812,10 +9883,18 @@ async function onAiPeriodChange(val) {
   await showAiEvaluationView();
 }
 
+function onAiEngineChange(val) {
+  aiSelectedEngine = val === 'gemini-deep' ? 'gemini-deep' : (val === 'local-builtin' ? 'local-builtin' : 'gemini-fast');
+  aiLastError = null;
+  updateAiActionUiState();
+}
+
 function startManualAiEvaluation() {
   if (!currentPlayerId) return;
   aiLastError = null;
   aiCurrentEval = makeEmptyAiDraft(currentPlayerId, currentPlayerName, aiSelectedPeriod, null);
+  aiCurrentEval.engine = 'manual';
+  aiCurrentEval.modelLabel = '지도자 수동 작성';
   showAiEvaluationView();
   setTimeout(() => {
     const el = document.getElementById('aiEditSummary');
@@ -9833,12 +9912,261 @@ function selectAiEvaluation(evalId) {
   showAiEvaluationView();
 }
 
-async function generateAiEvaluationForCurrentPlayer() {
+function buildBuiltInPlayerEvaluation(playerId, playerName, periodKey, snapshot) {
+  const periodLabel = snapshot.periodLabel || '최근 4주';
+  const cycles = snapshot.cycles || {};
+  const m = snapshot.matches || { count: 0, avgPlayingTime: 0, totalAttempts: 0, totalSuccesses: 0, successRate: 0, topPositions: [] };
+  const logs = Array.isArray(snapshot.writtenLogs) ? snapshot.writtenLogs : [];
+  const ws = snapshot.writtenSummary || {};
+  const statusCounts = ws.specialStatusCounts || {};
+
+  const activeCycleList = ['pass', 'touch', 'dribble']
+    .map(key => ({ key, ...(cycles[key] || { title: key, entryCount: 0, avgAttempts: 0, avgSuccesses: 0, successRate: 0, earliestRate: null, latestRate: null }) }))
+    .filter(c => c.entryCount > 0);
+  const missingCycles = ['pass', 'touch', 'dribble'].filter(key => !(cycles[key] && cycles[key].entryCount > 0));
+
+  const sortedByRate = [...activeCycleList].sort((a, b) => b.successRate - a.successRate);
+  const strongestCycle = sortedByRate[0] || null;
+  const weakestCycle = sortedByRate.length > 1 ? sortedByRate[sortedByRate.length - 1] : sortedByRate[0] || null;
+
+  // 작성 글 전체 텍스트에서 반복 키워드 추출
+  const entryLogs = logs.filter(l => l.kind === 'entry');
+  const matchLogs = logs.filter(l => l.kind === 'match');
+  const allTexts = [];
+  logs.forEach(l => {
+    if (l.kind === 'entry') {
+      (l.goals || []).forEach(g => allTexts.push(g.text));
+      (l.questions || []).forEach(q => allTexts.push(q.question));
+      if (l.playerComment) allTexts.push(l.playerComment);
+      if (l.coachFeedback) allTexts.push(l.coachFeedback);
+    } else {
+      if (l.periodTopic) allTexts.push(l.periodTopic);
+      if (l.idpGoal) allTexts.push(l.idpGoal);
+      if (l.playerFeedback) allTexts.push(l.playerFeedback);
+      if (l.coachFeedback) allTexts.push(l.coachFeedback);
+    }
+  });
+  const combinedCorpus = allTexts.join(' ');
+
+  const topicMatchers = [
+    { key: 'touch', label: '퍼스트 터치·볼 컨트롤', regex: /터치|트래핑|볼컨트롤|퍼스트|컨트롤|방향/ },
+    { key: 'pass', label: '패스 정확도·시야·전환', regex: /패스|전환|시야|스캔|미리|원터치|연결|타이밍/ },
+    { key: 'dribble', label: '1대1 돌파·드리블', regex: /드리블|돌파|1대1|일대일|페인트|스피드|밸런스|압박/ },
+    { key: 'defense', label: '수비 포지셔닝·압박 대응', regex: /수비|압박|포지션|위치|커버|간격|집중/ },
+    { key: 'condition', label: '체력·부상 관리·멘탈', regex: /부상|휴식|체력|자신감|피곤|통증|컨디션|소통/ }
+  ];
+  const detectedThemes = topicMatchers
+    .map(tm => {
+      const matches = combinedCorpus.match(new RegExp(tm.regex.source, 'g'));
+      return { ...tm, hits: matches ? matches.length : 0 };
+    })
+    .filter(x => x.hits > 0)
+    .sort((a, b) => b.hits - a.hits);
+
+  // 요약 생성
+  const summaryParts = [];
+  summaryParts.push(`${playerName} 선수는 ${periodLabel} 동안 주기화 일지 ${snapshot.totalEntries}건, 경기 평가 ${snapshot.totalMatches}건(총 작성 기록 ${logs.length}건)을 남겼습니다.`);
+  if (strongestCycle) {
+    const prog = (strongestCycle.earliestRate !== null && strongestCycle.latestRate !== null && strongestCycle.entryCount >= 2)
+      ? `(초기 ${strongestCycle.earliestRate}% → 최근 ${strongestCycle.latestRate}%)`
+      : '';
+    summaryParts.push(`훈련 영역에서는 ${strongestCycle.title} 성공률이 ${strongestCycle.successRate}%${prog}로 가장 안정적입니다.`);
+  }
+  if (m.count > 0) {
+    summaryParts.push(`경기에서는 평균 ${m.avgPlayingTime}분 출전하며 핵심 지표 성공률 ${m.successRate}% (${m.totalSuccesses}/${m.totalAttempts})를 기록했습니다.`);
+  }
+  if (detectedThemes.length > 0) {
+    summaryParts.push(`작성 글에서는 '${detectedThemes.slice(0, 2).map(t => t.label).join(', ')}' 키워드가 반복적으로 확인됩니다.`);
+  }
+
+  // 강점
+  const strengths = [];
+  if (strongestCycle) {
+    const diff = (strongestCycle.earliestRate !== null && strongestCycle.latestRate !== null)
+      ? Math.round((strongestCycle.latestRate - strongestCycle.earliestRate) * 10) / 10
+      : 0;
+    strengths.push(`${strongestCycle.title} 평균 시도 ${strongestCycle.avgAttempts}회 · 성공률 ${strongestCycle.successRate}%로 주력 기술 완성도가 높음${diff > 0 ? ` (+${diff}%p 상승 추세)` : ''}`);
+  }
+  if (m.count > 0 && m.successRate >= 55) {
+    strengths.push(`경기 중 핵심 지표 성공률 ${m.successRate}%로 훈련 기술의 실전 적용력이 안정적임 (평균 ${m.avgPlayingTime}분 출전)`);
+  }
+  if ((ws.writtenGoalCount || 0) >= 3 || (ws.writtenQuestionCount || 0) >= 1) {
+    strengths.push(`요일별 세부 목표 ${ws.writtenGoalCount || 0}건 및 선수 질문 ${ws.writtenQuestionCount || 0}건을 능동적으로 작성하며 자기주도 훈련 태도가 우수함`);
+  }
+  const latestCoachMatch = matchLogs.find(x => x.coachFeedback);
+  const latestCoachEntry = entryLogs.find(x => x.coachFeedback);
+  if (latestCoachMatch?.coachFeedback || latestCoachEntry?.coachFeedback) {
+    const snippet = String(latestCoachMatch?.coachFeedback || latestCoachEntry?.coachFeedback).slice(0, 75);
+    strengths.push(`지도자 피드백 반영 이력: "${snippet}${snippet.length >= 75 ? '...' : ''}"`);
+  }
+  if (strengths.length < 2) {
+    strengths.push(`${periodLabel} 기준 총 ${snapshot.totalEntries + snapshot.totalMatches}건의 훈련·경기 데이터를 꾸준히 누적함`);
+  }
+
+  // 보완 포인트
+  const improvements = [];
+  if (weakestCycle && strongestCycle && weakestCycle.key !== strongestCycle.key) {
+    improvements.push(`${weakestCycle.title} 성공률이 ${weakestCycle.successRate}%로 상대적으로 낮아 압박 상황 반복 숙련이 필요함`);
+  } else if (weakestCycle && weakestCycle.successRate < 60) {
+    improvements.push(`${weakestCycle.title} 성공률(${weakestCycle.successRate}%)을 65% 이상으로 끌어올리는 디테일 교정이 필요함`);
+  }
+  if (missingCycles.length > 0) {
+    const missNames = missingCycles.map(k => (JOURNAL_TYPES[k] || {}).title || k).join(', ');
+    improvements.push(`선택 기간 내 ${missNames} 기록이 없어 3대 주기화 영역의 균형 점검이 필요함`);
+  }
+  if (m.count > 0 && m.successRate < 55) {
+    improvements.push(`경기 핵심 지표 성공률(${m.successRate}%) 개선을 위해 실전 템포에 맞춘 조건부 훈련 강화 필요`);
+  }
+  if ((statusCounts.injury || 0) > 0 || (statusCounts.rest || 0) >= 3) {
+    improvements.push(`특이 상태(부상 ${statusCounts.injury || 0}건 · 휴식 ${statusCounts.rest || 0}건)가 확인되어 강도 조절 및 회복 루틴 병행 필요`);
+  }
+  const latestPlayerQ = (snapshot.recentQuestions || [])[snapshot.recentQuestions.length - 1];
+  if (latestPlayerQ) {
+    improvements.push(`선수가 남긴 질문("${String(latestPlayerQ.question).slice(0, 60)}")에 대한 훈련장 내 즉각 피드백 해소 필요`);
+  }
+  if (improvements.length < 2) {
+    improvements.push(`수치 기록과 함께 요일별 구체적 목표 및 경기 후 자가 피드백 문장을 더 세분화하면 추적 정밀도가 향상됨`);
+  }
+
+  // 우선 추천 주기화 유형 결정
+  let recCycleType = 'pass';
+  if (missingCycles.length > 0 && activeCycleList.length > 0) {
+    recCycleType = missingCycles[0];
+  } else if (weakestCycle && weakestCycle.successRate < 65) {
+    recCycleType = weakestCycle.key;
+  } else if (detectedThemes[0] && ['pass', 'touch', 'dribble'].includes(detectedThemes[0].key)) {
+    recCycleType = detectedThemes[0].key;
+  } else if (strongestCycle) {
+    recCycleType = strongestCycle.key;
+  }
+
+  const cycleTemplates = {
+    pass: {
+      title: '패스 주기화',
+      targets: [
+        '공 오기 전 주변 스캔(고개 들기) 2회 후 원터치·투터치 리듬 결정하기',
+        '디딤발 방향과 발목 고정 정확히 맞춰 목표 지점에 80% 이상 패스 연결하기',
+        '수비 압박 거리에 따라 숏패스·전진패스 선택 타이밍 빠르게 판단하기',
+        '좁은 공간에서 2대1 주고받기 후 빈 공간으로 즉시 서포트 움직임 가져가기',
+        '전환 상황에서 반대편 오픈 플레이어를 보고 정확한 속도로 연결 패스하기'
+      ],
+      idp: '볼 받기 전 시야 확보 후 첫 패스를 2터치 이내로 정확히 연결하여 공격 템포 살리기'
+    },
+    touch: {
+      title: '터치 주기화',
+      targets: [
+        '볼이 오기 전 수비 위치를 확인하고 다음 동작 방향으로 퍼스트 터치 열기',
+        '약한 발과 주발을 균형 있게 사용해 압박 반대 방향으로 볼 컨트롤하기',
+        '이동 중 받는 볼을 발밑에 죽이지 않고 한 걸음 앞 공간으로 흘려놓기',
+        '등진 상태에서 상대 압박을 등지고 턴과 동시에 전진 터치 연결하기',
+        '실전 속도와 같은 템포에서 퍼스트 터치 후 1초 내 패스·돌파 실행하기'
+      ],
+      idp: '압박이 오는 상황에서도 다음 플레이 방향으로 첫 터치를 열어 턴·전진 연결 성공률 65% 이상 달성하기'
+    },
+    dribble: {
+      title: '드리블 주기화',
+      targets: [
+        '상대 수비 무게중심을 흔드는 페인트 모션 후 짧은 스텝으로 방향 전환하기',
+        '측면·하프스페이스 1대1 상황에서 속도 변화를 주어 첫 수비수 제치기',
+        '드리블 중에도 고개를 들어 동료 침투 및 패스 옵션 동시에 확인하기',
+        '볼을 발에 가까이 붙여 밀집 공간에서도 턴·탈압박 시도하기',
+        '1대1 돌파 성공 직후 슈팅 또는 컷백·전진패스로 마무리 연결하기'
+      ],
+      idp: '경기 중 유리한 1대1 상황에서 과감하게 돌파를 시도하고 돌파 후 연결(패스/슈팅)까지 마무리하기'
+    }
+  };
+  const chosenTpl = cycleTemplates[recCycleType] || cycleTemplates.pass;
+  const recentGoalSnippet = entryLogs.flatMap(l => l.goals || []).map(g => g.text).find(Boolean);
+  const recentMatchIdp = matchLogs.map(l => l.idpGoal).find(Boolean);
+  const customIdpGoal = recentMatchIdp
+    ? `${chosenTpl.idp} (최근 IDP '${String(recentMatchIdp).slice(0, 35)}' 연속 발전)`
+    : chosenTpl.idp;
+
+  const direction = `다음 바퀴에는 '${chosenTpl.title}'을 핵심 과제로 두고, ${weakestCycle ? `${weakestCycle.title}(현재 ${weakestCycle.successRate}%) 보완과 ` : ''}경기 중 실전 적용률(현재 ${m.successRate}%) 상승에 집중합니다.${recentGoalSnippet ? ` 선수가 최근 작성한 목표('${String(recentGoalSnippet).slice(0, 40)}') 흐름을 실전 템포 훈련으로 연결하세요.` : ''}`;
+
+  const qNotes = (snapshot.recentQuestions || []).map((q, idx) => `${idx + 1}) [${q.week}] ${q.question}`).join(' / ');
+  const coachNoteParts = [];
+  if (qNotes) coachNoteParts.push(`선수 질문 확인 포인트: ${qNotes}`);
+  if (latestCoachEntry?.coachFeedback || latestCoachMatch?.coachFeedback) {
+    coachNoteParts.push(`직전 지도자 피드백('${String(latestCoachMatch?.coachFeedback || latestCoachEntry?.coachFeedback).slice(0, 70)}') 이후 실제 변화 여부를 다음 훈련 첫 세션에서 점검해주세요.`);
+  }
+  if ((statusCounts.injury || 0) > 0) {
+    coachNoteParts.push(`부상 이력(${statusCounts.injury}건)이 있으므로 워밍업 단계 통증 체크 후 강도를 점진 상향하세요.`);
+  }
+  if (!coachNoteParts.length) {
+    coachNoteParts.push('훈련 전 오늘의 1가지 핵심 목표를 선수 스스로 말로 정리하게 한 뒤 세션을 시작하면 집중도가 올라갑니다.');
+  }
+
+  return {
+    evalId: '',
+    playerId,
+    playerName,
+    periodKey,
+    periodLabel,
+    status: 'draft',
+    summary: summaryParts.join(' '),
+    strengths,
+    improvements,
+    direction,
+    recommendedGoals: {
+      cycleType: recCycleType,
+      weekLabel: `다음 바퀴 ${chosenTpl.title} 집중`,
+      weeklyTargets: chosenTpl.targets,
+      matchIdpGoal: customIdpGoal
+    },
+    coachNote: coachNoteParts.join('\n'),
+    engine: 'local-builtin',
+    modelLabel: '내장 퍼포먼스 분석 엔진 (서버·한도 무관)',
+    metricsSnapshot: sanitizeMetricsSnapshotForSave(snapshot),
+    generatedAt: new Date().toISOString(),
+    generatedBy: currentUser ? currentUser.id : '',
+    reviewedBy: '',
+    publishedAt: '',
+    updatedAt: new Date().toISOString()
+  };
+}
+
+async function generateBuiltInAnalysisForCurrentPlayer() {
   if (!currentPlayerId || aiIsGenerating) return;
   const targetPlayerId = currentPlayerId;
+  const targetPlayerName = currentPlayerName || playersInfo[targetPlayerId]?.name || targetPlayerId;
+
+  aiLastError = null;
+  let snapshot = aiLatestSnapshot;
+  if (!snapshot || snapshot.periodKey !== aiSelectedPeriod) {
+    const metricData = await fetchPlayerTrainingAndMatchesForMetrics(targetPlayerId);
+    snapshot = computeClientMetricsSnapshot(targetPlayerId, aiSelectedPeriod, metricData.entries, metricData.matches);
+  }
+
+  if (!snapshot || (snapshot.totalEntries === 0 && snapshot.totalMatches === 0)) {
+    aiLastError = {
+      playerId: targetPlayerId,
+      code: 'NO_DATA',
+      message: `${snapshot?.periodLabel || '선택한 기간'} 구간에 분석할 주기화 일지나 경기 평가가 없습니다. 분석 기간을 "전체 기록"으로 변경하거나 기록 입력 후 다시 시도해주세요.`
+    };
+    updateAiActionUiState();
+    return;
+  }
+
+  aiCurrentEval = buildBuiltInPlayerEvaluation(targetPlayerId, targetPlayerName, aiSelectedPeriod, snapshot);
+  renderCoachAiWorkspace(targetPlayerId, targetPlayerName, aiEvalListCache[targetPlayerId] || [], snapshot);
+  uiToast('내장 분석 엔진으로 초안을 즉시 생성했습니다. 내용을 검토 후 저장·반영해주세요.');
+}
+
+async function generateAiEvaluationForCurrentPlayer() {
+  if (!currentPlayerId || aiIsGenerating) return;
+  if (aiSelectedEngine === 'local-builtin') {
+    await generateBuiltInAnalysisForCurrentPlayer();
+    return;
+  }
+
+  const targetPlayerId = currentPlayerId;
+  const modelMode = aiSelectedEngine === 'gemini-deep' ? 'deep' : 'fast';
   aiIsGenerating = true;
   aiLastError = null;
-  aiProgressText = 'AI 분석 요청을 서버에 접수하는 중입니다...';
+  aiProgressText = modelMode === 'deep'
+    ? '정밀 AI 모델 분석 요청을 서버에 접수하는 중입니다...'
+    : 'AI 분석 요청을 서버에 접수하는 중입니다...';
   aiProgressElapsedSec = 0;
   updateAiActionUiState();
   loading(true, '주기화 일지와 경기 평가를 종합 분석하고 있습니다...');
@@ -9849,6 +10177,7 @@ async function generateAiEvaluationForCurrentPlayer() {
       action: 'aiStartPlayerPlanJob',
       playerId: targetPlayerId,
       periodKey: aiSelectedPeriod,
+      modelMode,
       requesterId: currentUser ? currentUser.id : ''
     }, () => generateAiEvaluationForCurrentPlayer());
 
@@ -9879,12 +10208,12 @@ async function generateAiEvaluationForCurrentPlayer() {
     aiProgressElapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
     updateAiActionUiState();
 
-    const maxPollMs = 45000;
+    const maxPollMs = modelMode === 'deep' ? 190000 : 45000;
     const bridgePickupLimitMs = 12000;
     let bridgePickedUp = !isBridgeJob;
     let pollFailures = 0;
     while (Date.now() - startedAt < maxPollMs) {
-      await new Promise(r => setTimeout(r, isBridgeJob ? 1000 : 1200));
+      await new Promise(r => setTimeout(r, isBridgeJob ? 1200 : 1200));
       if (currentPlayerId !== targetPlayerId) {
         loading(false);
         aiIsGenerating = false;
@@ -9944,7 +10273,7 @@ async function generateAiEvaluationForCurrentPlayer() {
         aiLastError = {
           playerId: targetPlayerId,
           code: 'AI_WORKER_UNAVAILABLE',
-          message: '공유 AI 서버(ais-pre)가 아직 배포되지 않았고, 대기 중인 백엔드 분석 서버도 응답하지 않습니다. AI Studio 앱을 열거나 공유·배포(Publish)한 뒤 [다시 시도]를 눌러주세요.'
+          message: '공유 AI 서버(ais-pre)가 아직 배포되지 않았고, 대기 중인 백엔드 분석 서버도 응답하지 않습니다. 아래 [내장 엔진으로 즉시 초안 생성]을 누르거나 AI Studio 앱을 게시한 뒤 [다시 시도]를 눌러주세요.'
         };
         updateAiActionUiState();
         return;
@@ -9986,7 +10315,7 @@ async function generateAiEvaluationForCurrentPlayer() {
     aiLastError = {
       playerId: targetPlayerId,
       code: 'POLL_TIMEOUT',
-      message: 'AI 분석 응답이 45초를 초과했습니다. [다시 시도]를 눌러주세요.'
+      message: `AI 분석 응답이 ${Math.round(maxPollMs / 1000)}초를 초과했습니다. [내장 엔진으로 즉시 초안 생성] 또는 [다시 시도]를 눌러주세요.`
     };
     updateAiActionUiState();
   } catch (err) {
@@ -10034,6 +10363,8 @@ function collectAiEvaluationFormData(status) {
       matchIdpGoal
     },
     coachNote,
+    engine: (aiCurrentEval && aiCurrentEval.engine) || 'manual',
+    modelLabel: (aiCurrentEval && aiCurrentEval.modelLabel) || '지도자 수동 작성',
     metricsSnapshot: sanitizeMetricsSnapshotForSave((aiCurrentEval && aiCurrentEval.metricsSnapshot) || aiLatestSnapshot || null)
   };
 }
@@ -11725,6 +12056,15 @@ async function deleteBugReportAction(reportId) {
    - 배너 버전(id) 변경 시 기존 7일 안보기와 무관하게 새 공지 즉시 노출
    ========================================================================== */
 const UPDATES = [
+  {
+    id: 'v2.3.0',
+    date: '2026-12-28',
+    changes: [
+      '외부 정적 웹 접속 시 Firestore 일일 무료 읽기 한도 소모를 대폭 줄이기 위해 전체 데이터 캐시 TTL(2~3분), 선택적 캐시 무효화 및 전체 포토 일지 일괄 스캔 제거 적용',
+      '서버/할당량 제한과 무관하게 주기화 수치·경기 지표·작성 글을 즉시 분석해 초안을 생성하는 내장 퍼포먼스 분석 엔진 하이브리드 탑재',
+      'AI 분석 엔진 선택(빠른 분석 Flash-Lite · 정밀 분석 Helium · 내장 분석 엔진) 및 클라우드 오류 시 1클릭 내장 엔진 초안 생성 지원'
+    ]
+  },
   {
     id: 'v2.2.4',
     date: '2026-12-28',
