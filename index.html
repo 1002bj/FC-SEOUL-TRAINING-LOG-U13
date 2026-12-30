@@ -1942,7 +1942,6 @@ try { setLogLevel('silent'); } catch (e) {}
 
 const fbApp = initializeApp(firebaseConfig);
 const db = getFirestore(fbApp, firebaseConfig.firestoreDatabaseId || '(default)');
-const GAS_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbz_20iWlLdSBxGhuZ71F27zWi9jB7dSd0803FVA1Wsw6685O9af7iriwL2b9lsSXvXkJQ/exec';
 
 // ============================================================================
 // 🛡️ Client-Side Firestore Quota Circuit Breaker + Timeout + localStorage Fallback
@@ -2313,8 +2312,7 @@ window.fcLocalStore = {
     diaries: safeReadLS(LS_KEYS.diaries, {}),
     matches: safeReadLS(LS_KEYS.matches, {}),
     bugReports: safeReadLS(LS_KEYS.bugReports, {}),
-    aiEvaluations: safeReadLS(LS_KEYS.aiEvaluations, {}),
-    gasSeeded: false
+    aiEvaluations: safeReadLS(LS_KEYS.aiEvaluations, {})
   },
   save(col) {
     if (LS_KEYS[col] && this.mem[col]) {
@@ -2416,101 +2414,11 @@ window.fcLocalStore = {
       console.warn('[fcLocalStore.syncFromResponse]', e);
     }
   },
-  async ensureSeededFromGAS() {
-    const hasUsers = Object.keys(this.mem.users).length > 0;
-    const hasDiaries = Object.keys(this.mem.diaries).length > 0;
-    if (hasUsers && hasDiaries && this.mem.gasSeeded) return;
-    this.mem.gasSeeded = true;
-    try {
-      if (!hasUsers || Object.keys(this.mem.entries).length === 0) {
-        const controller = new AbortController();
-        const tid = setTimeout(() => controller.abort(), 5000);
-        const gasRes = await fetch(GAS_WEBAPP_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'getAllData', requesterId: 'admin' }),
-          signal: controller.signal
-        });
-        clearTimeout(tid);
-        const gasData = await gasRes.json();
-        if (gasData && gasData.ok) {
-          if (Array.isArray(gasData.users)) {
-            gasData.users.forEach(u => {
-              if (u && u.id) {
-                this.mem.users[String(u.id)] = {
-                  ...(this.mem.users[String(u.id)] || {}),
-                  id: String(u.id),
-                  pw: u.pw || '',
-                  name: u.name || String(u.id),
-                  role: u.role || 'player',
-                  photo: u.photo || '',
-                  granted: u.granted !== false,
-                  isAdmin: u.isAdmin === true,
-                  cohort: String(u.cohort || '2026').trim() || '2026',
-                  archived: u.archived === true,
-                  archivedYear: u.archivedYear || '',
-                  archivedAt: u.archivedAt || '',
-                  memo: u.memo || '',
-                  position: u.position || '',
-                  isSynced: !!u.pw
-                };
-              }
-            });
-            this.save('users');
-          }
-          if (Array.isArray(gasData.entries)) {
-            gasData.entries.forEach(e => {
-              if (e) {
-                const eid = e.entryId || `entry_${e.playerId}_${e.type}_${e.weekStartDate}`;
-                e.entryId = eid;
-                this.mem.entries[eid] = e;
-              }
-            });
-            this.save('entries');
-          }
-        }
-      }
-      if (Object.keys(this.mem.diaries).length === 0 && Object.keys(this.mem.users).length > 0) {
-        const players = Object.values(this.mem.users).filter(u => u && u.role === 'player');
-        await Promise.all(players.map(async (u) => {
-          try {
-            const ctrl = new AbortController();
-            const t = setTimeout(() => ctrl.abort(), 4500);
-            const dRes = await fetch(GAS_WEBAPP_URL, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({ action: 'listDiary', playerId: String(u.id) }),
-              signal: ctrl.signal
-            });
-            clearTimeout(t);
-            const dData = await dRes.json();
-            if (dData && dData.ok && Array.isArray(dData.diary)) {
-              dData.diary.forEach((d, idx) => {
-                if (d) {
-                  const cleanDate = typeof formatDateLocal === 'function' ? formatDateLocal(d.date) : d.date;
-                  const diaryId = d.diaryId || `diary_${u.id}_${cleanDate}_${idx}`;
-                  this.mem.diaries[diaryId] = {
-                    ...d,
-                    diaryId,
-                    playerId: String(u.id),
-                    playerName: d.playerName || u.name || String(u.id),
-                    date: cleanDate
-                  };
-                }
-              });
-            }
-          } catch (de) {}
-        }));
-        this.save('diaries');
-      }
-    } catch (e) {}
-  },
   async executeFallback(payload) {
     return this.handle(payload);
   },
   async handle(payload) {
     const action = payload?.action;
-    await this.ensureSeededFromGAS();
 
     switch (action) {
       case 'register': {
@@ -2553,50 +2461,12 @@ window.fcLocalStore = {
           } catch (e) {}
         }
 
-        let isValid = false;
-        if (user && user.pw && user.pw === pw) {
-          isValid = true;
-        }
-
-        if (!isValid) {
-          try {
-            const controller = new AbortController();
-            const tid = setTimeout(() => controller.abort(), 3500);
-            const gasRes = await fetch(GAS_WEBAPP_URL, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({ action: 'login', id, pw }),
-              signal: controller.signal
-            });
-            clearTimeout(tid);
-            const gasData = await gasRes.json();
-            if (gasData && gasData.ok) {
-              isValid = true;
-              const gu = gasData.user || {};
-              user = {
-                ...(user || {}),
-                id,
-                name: user?.name || gu.name || id,
-                role: user?.role || gu.role || 'player',
-                photo: user?.photo || gu.photo || '',
-                granted: user ? user.granted : (gu.granted !== false),
-                isAdmin: user ? user.isAdmin : (gu.isAdmin === true),
-                cohort: user?.cohort || gu.cohort || '2026',
-                archived: user ? user.archived === true : gu.archived === true,
-                archivedYear: user?.archivedYear || gu.archivedYear || '',
-                archivedAt: user?.archivedAt || gu.archivedAt || '',
-                memo: user?.memo || gu.memo || '',
-                position: user?.position || gu.position || '',
-                pw,
-                isSynced: true
-              };
-              this.mem.users[id] = user;
-              this.save('users');
-            }
-          } catch (e) {}
-        }
+        const isValid = Boolean(user && user.pw && user.pw === pw);
 
         if (!user) return { ok: false, error: '등록되지 않은 아이디입니다.' };
+        if (!user.pw) {
+          return { ok: false, error: '비밀번호가 아직 설정되지 않은 계정입니다. 지도자(관리자)에게 비밀번호 초기화를 요청해주세요.' };
+        }
         if (!isValid) return { ok: false, error: '비밀번호가 일치하지 않습니다.' };
         if (user.role === 'player' && user.archived === true) {
           return { ok: false, error: '졸업(보관) 처리된 계정입니다. 지도자에게 문의하세요.' };
@@ -2622,15 +2492,6 @@ window.fcLocalStore = {
         if (!name) return { ok: false, error: '이름을 입력해주세요.' };
         const ids = Object.values(this.mem.users).filter(u => u && u.name === name).map(u => u.id);
         if (ids.length > 0) return { ok: true, ids, _fromCache: true };
-        try {
-          const gasRes = await fetch(GAS_WEBAPP_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'findId', name })
-          });
-          const gasData = await gasRes.json();
-          if (gasData && gasData.ok && Array.isArray(gasData.ids)) return { ok: true, ids: gasData.ids };
-        } catch (e) {}
         return { ok: false, error: '해당 이름으로 가입된 아이디를 찾을 수 없습니다.' };
       }
 
@@ -3032,38 +2893,7 @@ window.fcLocalStore = {
 
       case 'listDiary': {
         const { playerId } = payload;
-        let diary = Object.values(this.mem.diaries).filter(d => d && d.playerId === playerId);
-        if (diary.length === 0 && playerId) {
-          try {
-            const ctrl = new AbortController();
-            const t = setTimeout(() => ctrl.abort(), 4500);
-            const dRes = await fetch(GAS_WEBAPP_URL, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({ action: 'listDiary', playerId: String(playerId) }),
-              signal: ctrl.signal
-            });
-            clearTimeout(t);
-            const dData = await dRes.json();
-            if (dData && dData.ok && Array.isArray(dData.diary)) {
-              dData.diary.forEach((d, idx) => {
-                if (d) {
-                  const cleanDate = typeof formatDateLocal === 'function' ? formatDateLocal(d.date) : d.date;
-                  const diaryId = d.diaryId || `diary_${playerId}_${cleanDate}_${idx}`;
-                  const item = {
-                    ...d,
-                    diaryId,
-                    playerId: String(playerId),
-                    date: cleanDate
-                  };
-                  this.mem.diaries[diaryId] = item;
-                  diary.push(item);
-                }
-              });
-              this.save('diaries');
-            }
-          } catch (e) {}
-        }
+        const diary = Object.values(this.mem.diaries).filter(d => d && d.playerId === playerId);
         return { ok: true, diary, _fromCache: true };
       }
 
@@ -3317,34 +3147,11 @@ window.runClientApi = async function(payload) {
         if (!userSnap.exists()) return { ok: false, error: '등록되지 않은 아이디입니다.' };
         const user = userSnap.data();
 
-        let isValid = false;
-        if (user.isSynced && user.pw && user.pw === pw) {
-          isValid = true;
+        if (!user.pw || !user.isSynced) {
+          return { ok: false, error: '비밀번호가 아직 설정되지 않은 계정입니다. 지도자(관리자)에게 비밀번호 초기화를 요청해주세요.' };
         }
 
-        if (!isValid) {
-          try {
-            const controller = new AbortController();
-            const tid = setTimeout(() => controller.abort(), 3500);
-            try {
-              const gasRes = await fetch(GAS_WEBAPP_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify({ action: 'login', id, pw }),
-                signal: controller.signal
-              });
-              const gasData = await gasRes.json();
-              if (gasData && gasData.ok) {
-                isValid = true;
-                user.pw = pw;
-                user.isSynced = true;
-                fcLocalStore.upsertById('users', 'id', { ...user, id });
-              }
-            } finally {
-              clearTimeout(tid);
-            }
-          } catch (e) {}
-        }
+        const isValid = Boolean(user.isSynced && user.pw && user.pw === pw);
 
         if (!isValid) return { ok: false, error: '비밀번호가 일치하지 않습니다.' };
         if (user.role === 'player' && user.archived === true) {
@@ -3370,18 +3177,9 @@ window.runClientApi = async function(payload) {
       case 'findId': {
         const { name } = payload;
         if (!name) return { ok: false, error: '이름을 입력해주세요.' };
-        const q = query(collection(db, 'users'), where('name', '==', name));
+        const q = query(collection(db, 'users'), where('name', '==', name), limit(20));
         const qSnap = await fsClientOp(getDocs(q));
         if (qSnap.empty) {
-          try {
-            const gasRes = await fetch(GAS_WEBAPP_URL, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({ action: 'findId', name })
-            });
-            const gasData = await gasRes.json();
-            if (gasData && gasData.ok && Array.isArray(gasData.ids)) return { ok: true, ids: gasData.ids };
-          } catch(e){}
           return { ok: false, error: '해당 이름으로 가입된 아이디를 찾을 수 없습니다.' };
         }
         const ids = [];
@@ -3407,38 +3205,17 @@ window.runClientApi = async function(payload) {
           return { ok: false, error: '졸업(보관) 처리된 계정입니다. 지도자에게 문의하세요.' };
         }
 
-        let currentPwOk = Boolean(user.isSynced && user.pw && user.pw === currentPw);
-        if (!currentPwOk && !user.pw) {
-          try {
-            const ctrl = new AbortController();
-            const tid = setTimeout(() => ctrl.abort(), 3500);
-            try {
-              const gasRes = await fetch(GAS_WEBAPP_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify({ action: 'login', id, pw: currentPw }),
-                signal: ctrl.signal
-              });
-              const gasData = await gasRes.json();
-              if (gasData && gasData.ok) currentPwOk = true;
-            } finally {
-              clearTimeout(tid);
-            }
-          } catch (e) {}
+        if (!user.pw || !user.isSynced) {
+          return { ok: false, error: '아직 비밀번호가 설정되지 않은 계정입니다. 지도자(관리자)에게 초기 비밀번호 설정을 요청해주세요.' };
         }
+
+        const currentPwOk = Boolean(user.isSynced && user.pw && user.pw === currentPw);
         if (!currentPwOk) {
           return { ok: false, error: '현재 비밀번호가 일치하지 않습니다. 비밀번호를 잊으신 경우 관리자에게 초기화를 요청해주세요.' };
         }
 
         await fsClientOp(updateDoc(userRef, { pw: newPw, isSynced: true }));
         window.fcLocalStore.upsertById('users', 'id', { ...user, id, pw: newPw, isSynced: true });
-        try {
-          fetch(GAS_WEBAPP_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'resetPw', id, name, newPw })
-          }).catch(()=>{});
-        } catch(e){}
         return { ok: true };
       }
 
@@ -3506,25 +3283,11 @@ window.runClientApi = async function(payload) {
           return { ok: false, error: '졸업(보관) 처리된 계정입니다. 지도자에게 문의하세요.' };
         }
 
-        let currentPwOk = Boolean(user.isSynced && user.pw && user.pw === currentPw);
-        if (!currentPwOk && !user.pw) {
-          try {
-            const ctrl = new AbortController();
-            const tid = setTimeout(() => ctrl.abort(), 3500);
-            try {
-              const gasRes = await fetch(GAS_WEBAPP_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify({ action: 'login', id: currentId, pw: currentPw }),
-                signal: ctrl.signal
-              });
-              const gasData = await gasRes.json();
-              if (gasData && gasData.ok) currentPwOk = true;
-            } finally {
-              clearTimeout(tid);
-            }
-          } catch (e) {}
+        if (!user.pw || !user.isSynced) {
+          return { ok: false, error: '아직 비밀번호가 설정되지 않은 계정입니다. 지도자(관리자)에게 초기 비밀번호 설정을 요청해주세요.' };
         }
+
+        const currentPwOk = Boolean(user.isSynced && user.pw && user.pw === currentPw);
         if (!currentPwOk) return { ok: false, error: '현재 비밀번호가 일치하지 않습니다.' };
 
         const targetNewId = rawNewId || currentId;
@@ -3557,16 +3320,6 @@ window.runClientApi = async function(payload) {
               await fsClientOp(setDoc(userRef, { pw: user.pw, isSynced: true, updatedAt: user.updatedAt }, { merge: true }), 4500);
               return migrateLocalStoreUserId(window.fcLocalStore, currentId, currentId, user);
             })();
-
-        if (isPwChanged && !isIdChanged) {
-          try {
-            fetch(GAS_WEBAPP_URL, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({ action: 'resetPw', id: updatedUser.id, name: updatedUser.name, newPw: updatedUser.pw })
-            }).catch(() => {});
-          } catch (e) {}
-        }
 
         return {
           ok: true,
@@ -3842,13 +3595,6 @@ window.runClientApi = async function(payload) {
         const targetUser = userSnap.data();
         await fsClientOp(updateDoc(userRef, { pw: cleanPw, isSynced: true }), 4500);
         window.fcLocalStore.upsertById('users', 'id', { ...targetUser, id: targetId, pw: cleanPw, isSynced: true });
-        try {
-          fetch(GAS_WEBAPP_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'resetPw', id: targetId, name: targetUser.name, newPw: cleanPw })
-          }).catch(() => {});
-        } catch (e) {}
         return { ok: true };
       }
 
@@ -4024,10 +3770,7 @@ window.runClientApi = async function(payload) {
         matches.sort((a, b) => new Date(b.matchDate || b.createdAt) - new Date(a.matchDate || a.createdAt));
         window.fcLocalStore.syncFromResponse(payload, { ok: true, matches });
 
-        // diaries는 699+건 전체 스캔 시 무료 읽기 한도를 급격히 소모하므로 GAS/로컬 캐시와 선수별 조회(listDiary)로만 동기화
-        if (Object.keys(window.fcLocalStore.mem.diaries || {}).length === 0) {
-          await window.fcLocalStore.ensureSeededFromGAS();
-        }
+        // diaries는 699+건 전체 스캔 시 무료 읽기 한도를 급격히 소모하므로 로컬 캐시와 선수별 Firestore 조회(listDiary)로만 동기화
         const tasks = [
           fsClientOp(getDocs(query(collection(db, 'users'), limit(250))), 2600),
           fsClientOp(getDocs(query(collection(db, 'entries'), limit(500))), 2600),
@@ -4752,7 +4495,7 @@ const WRITE_ACTIONS = new Set([
   'deleteUser', 'saveEntry', 'deleteEntry', 'updateEntryMeta', 'batchUpdateEntryMeta',
   'saveDiary', 'updateDiaryMemo', 'deleteDiary', 'saveMatchEvaluation',
   'deleteMatchEvaluation', 'batchUpdateMatchMeta', 'uploadFile',
-  'submitBugReport', 'replyBugReport', 'deleteBugReport', 'migrateFromSheet',
+  'submitBugReport', 'replyBugReport', 'deleteBugReport',
   'aiGeneratePlayerPlan', 'aiStartPlayerPlanJob', 'aiGetPlayerPlanJobStatus', 'aiCancelPlayerPlanJob',
   'saveAiEvaluation', 'deleteAiEvaluation'
 ]);
@@ -4776,7 +4519,7 @@ const BULK_READ_TTL_MS = 120000; // getAllData / listUsers 2분 캐시 (불필�
 const BULK_READ_ACTIONS = new Set(['getAllData', 'listUsers']);
 const FULL_INVALIDATE_ACTIONS = new Set([
   'register', 'setRoleAndApprove', 'setPermission', 'deleteUser', 'adminUpdateUser',
-  'adminBatchArchive', 'adminCreateUser', 'migrateFromSheet', 'batchUpdateEntryMeta', 'batchUpdateMatchMeta'
+  'adminBatchArchive', 'adminCreateUser', 'batchUpdateEntryMeta', 'batchUpdateMatchMeta'
 ]);
 
 function getEntrySnapshotStr(entry) {
@@ -12056,6 +11799,14 @@ async function deleteBugReportAction(reportId) {
    - 배너 버전(id) 변경 시 기존 7일 안보기와 무관하게 새 공지 즉시 노출
    ========================================================================== */
 const UPDATES = [
+  {
+    id: 'v2.3.1',
+    date: '2026-12-30',
+    changes: [
+      'Google 스프레드시트(Apps Script) 외부 연동을 완전히 제거하고 Firebase Firestore 단독 메인 + 서버·브라우저 캐시 구조로 단일화',
+      '로그인·아이디 찾기·비밀번호 변경·포토 일지 조회 시 불필요한 스프레드시트 폴백 호출을 없애 응답 속도와 안정성 향상'
+    ]
+  },
   {
     id: 'v2.3.0',
     date: '2026-12-28',

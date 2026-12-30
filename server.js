@@ -36,9 +36,6 @@ try { setLogLevel('silent'); } catch (e) {}
 const firebaseApp = initializeApp(firebaseConfig);
 const db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId || '(default)');
 
-// Google Spreadsheet Web App URL for live synchronization
-const GAS_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbz_20iWlLdSBxGhuZ71F27zWi9jB7dSd0803FVA1Wsw6685O9af7iriwL2b9lsSXvXkJQ/exec';
-
 // ============================================================================
 // 🛡️ Firestore Quota Exceeded Circuit Breaker + Timeout + Local Cache Fallback
 // ============================================================================
@@ -127,8 +124,7 @@ const serverCache = {
   aiEvaluations: {},
   files: {},
   lastGetAllAt: 0,
-  lastListUsersAt: 0,
-  gasSeeded: false
+  lastListUsersAt: 0
 };
 
 let geminiClient = null;
@@ -363,7 +359,7 @@ async function processFirestoreAiJob(jobId, rawData) {
 
   processingFirestoreJobIds.add(jobId);
   try {
-    await ensureServerCacheSeeded();
+    await ensureServerCacheFromFirestore();
     const requesterId = String(rawData.requesterId || '').trim();
     const playerId = String(rawData.playerId || '').trim();
     const periodKey = String(rawData.periodKey || '4w').trim();
@@ -626,99 +622,68 @@ function persistServerCacheToDisk() {
 }
 loadServerCacheFromDisk();
 
-let gasSeedPromise = null;
-async function ensureServerCacheSeeded() {
+let firestoreSeedPromise = null;
+async function ensureServerCacheFromFirestore() {
   const hasUsers = Object.keys(serverCache.users).length > 0;
-  const hasDiaries = Object.keys(serverCache.diaries).length > 0;
-  if (hasUsers && hasDiaries && serverCache.gasSeeded) return;
-  if (gasSeedPromise) return gasSeedPromise;
-  gasSeedPromise = (async () => {
+  const hasEntries = Object.keys(serverCache.entries).length > 0;
+  if (hasUsers && hasEntries) return;
+  if (circuitBreaker.check()) return;
+  if (firestoreSeedPromise) return firestoreSeedPromise;
+  firestoreSeedPromise = (async () => {
     try {
-      if (!hasUsers || Object.keys(serverCache.entries).length === 0) {
-        const controller = new AbortController();
-        const tid = setTimeout(() => controller.abort(), 6000);
-        const gasRes = await fetch(GAS_WEBAPP_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'getAllData', requesterId: 'admin' }),
-          signal: controller.signal
+      const [usersRes, entriesRes, matchesRes, aiRes] = await Promise.allSettled([
+        fsOp(getDocs(query(collection(db, 'users'), limit(250))), 2600),
+        fsOp(getDocs(query(collection(db, 'entries'), limit(500))), 2600),
+        fsOp(getDocs(query(collection(db, 'matchEvaluations'), limit(300))), 2600),
+        fsOp(getDocs(query(collection(db, 'aiEvaluations'), limit(200))), 2600)
+      ]);
+      if (usersRes.status === 'fulfilled') {
+        usersRes.value.forEach(d => {
+          const u = d.data();
+          if (u && (u.id || d.id)) {
+            const uid = String(u.id || d.id);
+            serverCache.users[uid] = { ...(serverCache.users[uid] || {}), ...u, id: uid };
+          }
         });
-        clearTimeout(tid);
-        const gasData = await gasRes.json();
-        if (gasData && gasData.ok) {
-          if (Array.isArray(gasData.users)) {
-            gasData.users.forEach(u => {
-              if (u && u.id) {
-                serverCache.users[String(u.id)] = {
-                  id: String(u.id),
-                  pw: u.pw || '',
-                  name: u.name || String(u.id),
-                  role: u.role || 'player',
-                  photo: u.photo || '',
-                  granted: u.granted !== false,
-                  isAdmin: u.isAdmin === true,
-                  isSynced: !!u.pw
-                };
-              }
-            });
-          }
-          if (Array.isArray(gasData.entries)) {
-            gasData.entries.forEach(e => {
-              if (e) {
-                const eid = e.entryId || `entry_${e.playerId}_${e.type}_${formatDateKST(e.weekStartDate)}`;
-                e.entryId = eid;
-                if (e.weekStartDate) e.weekStartDate = formatDateKST(e.weekStartDate);
-                serverCache.entries[eid] = e;
-              }
-            });
-          }
-        }
       }
-
-      // 포토 일지(diaries)도 함께 병렬로 시딩하여 대시보드 및 일지 화면에서 즉시 복구되도록 보장
-      if (Object.keys(serverCache.diaries).length === 0 && Object.keys(serverCache.users).length > 0) {
-        const players = Object.values(serverCache.users).filter(u => u && u.role === 'player');
-        await Promise.all(players.map(async (u) => {
-          try {
-            const ctrl = new AbortController();
-            const t = setTimeout(() => ctrl.abort(), 5000);
-            const dRes = await fetch(GAS_WEBAPP_URL, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({ action: 'listDiary', playerId: String(u.id) }),
-              signal: ctrl.signal
-            });
-            clearTimeout(t);
-            const dData = await dRes.json();
-            if (dData && dData.ok && Array.isArray(dData.diary)) {
-              dData.diary.forEach((d, idx) => {
-                if (d) {
-                  const cleanDate = formatDateKST(d.date);
-                  const diaryId = d.diaryId || `diary_${u.id}_${cleanDate}_${idx}`;
-                  serverCache.diaries[diaryId] = {
-                    ...d,
-                    diaryId,
-                    playerId: String(u.id),
-                    playerName: d.playerName || u.name || String(u.id),
-                    date: cleanDate
-                  };
-                }
-              });
-            }
-          } catch (de) {}
-        }));
+      if (entriesRes.status === 'fulfilled') {
+        entriesRes.value.forEach(d => {
+          const e = d.data();
+          if (e && (e.entryId || d.id)) {
+            const eid = String(e.entryId || d.id);
+            if (e.weekStartDate) e.weekStartDate = formatDateKST(e.weekStartDate);
+            serverCache.entries[eid] = { ...e, entryId: eid };
+          }
+        });
       }
-
-      serverCache.gasSeeded = true;
+      if (matchesRes.status === 'fulfilled') {
+        matchesRes.value.forEach(d => {
+          const m = d.data();
+          if (m && (m.matchId || m.id || d.id)) {
+            const mid = String(m.matchId || m.id || d.id);
+            if (m.matchDate) m.matchDate = formatDateKST(m.matchDate);
+            serverCache.matchEvaluations[mid] = { ...m, matchId: mid, id: mid };
+          }
+        });
+      }
+      if (aiRes.status === 'fulfilled') {
+        aiRes.value.forEach(d => {
+          const ev = d.data();
+          if (ev && (ev.evalId || d.id)) {
+            const eid = String(ev.evalId || d.id);
+            serverCache.aiEvaluations[eid] = { ...ev, evalId: eid };
+          }
+        });
+      }
       persistServerCacheToDisk();
-      console.log(`[ServerCache] Seeded fallback cache (users: ${Object.keys(serverCache.users).length}, entries: ${Object.keys(serverCache.entries).length}, diaries: ${Object.keys(serverCache.diaries).length}).`);
+      console.log(`[ServerCache] Synced from Firestore (users: ${Object.keys(serverCache.users).length}, entries: ${Object.keys(serverCache.entries).length}, matches: ${Object.keys(serverCache.matchEvaluations).length}).`);
     } catch (e) {
-      console.warn('[ServerCache] GAS seed skipped:', e.message);
+      console.warn('[ServerCache] Firestore seed skipped:', e.message);
     } finally {
-      gasSeedPromise = null;
+      firestoreSeedPromise = null;
     }
   })();
-  return gasSeedPromise;
+  return firestoreSeedPromise;
 }
 
 // KST (Asia/Seoul, UTC+9) date formatter to prevent 1-day lag from UTC timestamps
@@ -884,7 +849,7 @@ async function initDatabase() {
       diaries: Object.keys(serverCache.diaries).length,
       matches: Object.keys(serverCache.matchEvaluations).length
     });
-    await ensureServerCacheSeeded();
+    await ensureServerCacheFromFirestore();
   } catch (err) {
     console.warn('[Firebase] Database connection notice:', err.message);
   }
@@ -1433,27 +1398,7 @@ function isValidUserId(id) {
 
 async function verifyUserPassword(user, candidatePw) {
   if (!user || !candidatePw) return false;
-  if (user.isSynced && user.pw && user.pw === candidatePw) return true;
-  if (!user.pw) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4500);
-      const gasRes = await fetch(GAS_WEBAPP_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'login', id: user.id, pw: candidatePw }),
-        signal: controller.signal
-      });
-      clearTimeout(timeoutId);
-      const gasData = await gasRes.json();
-      if (gasData && gasData.ok) {
-        user.pw = candidatePw;
-        user.isSynced = true;
-        return true;
-      }
-    } catch (e) {}
-  }
-  return false;
+  return Boolean(user.isSynced && user.pw && user.pw === candidatePw);
 }
 
 function migrateUserId(oldId, newId, updatedName) {
@@ -1623,14 +1568,14 @@ async function handleApiRequest(req, res) {
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
-      // 2. 로그인 (전용 서버 DB 최우선 -> 미일치 시 Firestore/GAS 대조)
+      // 2. 로그인 (전용 서버 DB 최우선 -> 미일치 시 Firestore 단건 조회)
       case 'login': {
         const { id, pw } = payload;
         if (!id || !pw) {
           return res.json({ ok: false, error: '아이디와 비밀번호를 입력해주세요.' });
         }
 
-        await ensureServerCacheSeeded();
+        await ensureServerCacheFromFirestore();
         let user = serverCache.users[id] || null;
 
         let isValid = false;
@@ -1655,46 +1600,11 @@ async function handleApiRequest(req, res) {
           }
         }
 
-        // DB에 동기화되지 않았거나 비밀번호가 일치하지 않거나 캐시에 없는 경우 구글 시트(GAS) 대조
-        if (!isValid) {
-          try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 5000);
-            const gasRes = await fetch(GAS_WEBAPP_URL, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({ action: 'login', id, pw }),
-              signal: controller.signal
-            });
-            clearTimeout(timeoutId);
-            const gasData = await gasRes.json();
-            if (gasData && gasData.ok) {
-              isValid = true;
-              if (!user) {
-                const gasUser = gasData.user || {};
-                user = {
-                  id,
-                  name: gasUser.name || id,
-                  role: gasUser.role || 'player',
-                  photo: gasUser.photo || '',
-                  granted: gasUser.granted !== false,
-                  isAdmin: gasUser.isAdmin === true,
-                  pw,
-                  isSynced: true
-                };
-              }
-              user.pw = pw;
-              user.isSynced = true;
-              serverCache.users[id] = user;
-              persistServerCacheToDisk();
-            }
-          } catch (gasErr) {
-            console.warn('[Google Sheet Login Verification Error]', gasErr.message);
-          }
-        }
-
         if (!user) {
           return res.json({ ok: false, error: '등록되지 않은 아이디입니다.' });
+        }
+        if (!user.pw || !user.isSynced) {
+          return res.json({ ok: false, error: '비밀번호가 아직 설정되지 않은 계정입니다. 지도자(관리자)에게 비밀번호 초기화를 요청해주세요.' });
         }
         if (!isValid) {
           return res.json({ ok: false, error: '비밀번호가 일치하지 않습니다.' });
@@ -1719,29 +1629,34 @@ async function handleApiRequest(req, res) {
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
-      // 3. 아이디 찾기 (전용 서버 DB 우선 -> 미발견 시 GAS 대조)
+      // 3. 아이디 찾기 (전용 서버 DB 우선 -> 미발견 시 Firestore 조회)
       case 'findId': {
         const { name } = payload;
         if (!name) return res.json({ ok: false, error: '이름을 입력해주세요.' });
-        await ensureServerCacheSeeded();
+        await ensureServerCacheFromFirestore();
 
         const ids = [];
         Object.values(serverCache.users).forEach(u => {
           if (u && u.name === name && !ids.includes(u.id)) ids.push(u.id);
         });
 
-        if (ids.length === 0) {
+        if (ids.length === 0 && !circuitBreaker.check()) {
           try {
-            const gasRes = await fetch(GAS_WEBAPP_URL, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({ action: 'findId', name })
+            const q = query(collection(db, 'users'), where('name', '==', name), limit(20));
+            const snap = await fsOp(getDocs(q), 2500);
+            snap.forEach(d => {
+              const u = d.data();
+              if (u && (u.id || d.id)) {
+                const uid = String(u.id || d.id);
+                serverCache.users[uid] = { ...(serverCache.users[uid] || {}), ...u, id: uid };
+                if (!ids.includes(uid)) ids.push(uid);
+              }
             });
-            const gasData = await gasRes.json();
-            if (gasData && gasData.ok && Array.isArray(gasData.ids)) {
-              return res.json({ ok: true, ids: gasData.ids, _engine: 'pdp-server-db' });
-            }
+            if (ids.length > 0) persistServerCacheToDisk();
           } catch (e) {}
+        }
+
+        if (ids.length === 0) {
           return res.json({ ok: false, error: '해당 이름으로 가입된 아이디를 찾을 수 없습니다.' });
         }
 
@@ -1760,7 +1675,7 @@ async function handleApiRequest(req, res) {
         if (newPw.length < 4) {
           return res.json({ ok: false, error: '새 비밀번호는 4자 이상 입력해주세요.' });
         }
-        await ensureServerCacheSeeded();
+        await ensureServerCacheFromFirestore();
         let user = serverCache.users[id] || null;
 
         if (!user && !circuitBreaker.check()) {
@@ -1784,6 +1699,9 @@ async function handleApiRequest(req, res) {
         if (user.role === 'player' && user.archived === true) {
           return res.json({ ok: false, error: '졸업(보관) 처리된 계정입니다. 지도자에게 문의하세요.' });
         }
+        if (!user.pw || !user.isSynced) {
+          return res.json({ ok: false, error: '아직 비밀번호가 설정되지 않은 계정입니다. 지도자(관리자)에게 초기 비밀번호 설정을 요청해주세요.' });
+        }
 
         const verified = await verifyUserPassword(user, currentPw);
         if (!verified) {
@@ -1796,21 +1714,13 @@ async function handleApiRequest(req, res) {
         persistServerCacheToDisk();
         mirrorWriteToFirestore(updateDoc(doc(db, 'users', id), { pw: newPw, isSynced: true }));
 
-        try {
-          fetch(GAS_WEBAPP_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'resetPw', id, name, newPw })
-          }).catch(() => {});
-        } catch (e) {}
-
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
       // 5. 사용자 목록 조회 (전용 서버 DB 즉시 응답 - 0 Firestore 읽기)
       case 'listUsers': {
         if (Object.keys(serverCache.users).length === 0) {
-          await ensureServerCacheSeeded();
+          await ensureServerCacheFromFirestore();
         }
         const users = Object.values(serverCache.users).map(sanitizeUserForClient);
         return res.json({ ok: true, users, _engine: 'pdp-server-db', _unlimited: true });
@@ -1871,7 +1781,7 @@ async function handleApiRequest(req, res) {
 
       // 7-2. 본인 계정(아이디 / 비밀번호) 직접 수정 (선수·지도자 본인 확인 필수, 권한 필드 변경 불가)
       case 'updateSelfCredentials': {
-        await ensureServerCacheSeeded();
+        await ensureServerCacheFromFirestore();
         const session = getAuthenticatedSession(req);
         const currentId = String(payload.currentId || (session ? session.user.id : '')).trim();
         const currentPw = String(payload.currentPw || '');
@@ -1928,16 +1838,6 @@ async function handleApiRequest(req, res) {
         if (!isIdChanged) {
           persistServerCacheToDisk();
           mirrorWriteToFirestore(setDoc(doc(db, 'users', currentId), { pw: updatedUser.pw, isSynced: true }, { merge: true }));
-        }
-
-        if (isPwChanged && !isIdChanged) {
-          try {
-            fetch(GAS_WEBAPP_URL, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({ action: 'resetPw', id: updatedUser.id, name: updatedUser.name, newPw: updatedUser.pw })
-            }).catch(() => {});
-          } catch (e) {}
         }
 
         const freshToken = issueSessionToken(updatedUser);
@@ -2002,7 +1902,7 @@ async function handleApiRequest(req, res) {
       // 8-1. ADMIN 전용 전체 계정 ID/PW 조회
       case 'adminListCredentials': {
         if (!requireAdminSession(req, res)) return;
-        await ensureServerCacheSeeded();
+        await ensureServerCacheFromFirestore();
 
         const entryCounts = {};
         const matchCounts = {};
@@ -2082,16 +1982,9 @@ async function handleApiRequest(req, res) {
         const targetUser = serverCache.users[targetId];
         targetUser.pw = cleanPw;
         targetUser.isSynced = true;
+        serverCache.users[targetId] = targetUser;
         persistServerCacheToDisk();
         mirrorWriteToFirestore(updateDoc(doc(db, 'users', targetId), { pw: cleanPw, isSynced: true }));
-
-        try {
-          fetch(GAS_WEBAPP_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'resetPw', id: targetId, name: targetUser.name, newPw: cleanPw })
-          }).catch(() => {});
-        } catch (e) {}
 
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
@@ -2275,7 +2168,7 @@ async function handleApiRequest(req, res) {
       case 'listEntries': {
         const { playerId, type } = payload;
         if (Object.keys(serverCache.entries).length === 0) {
-          await ensureServerCacheSeeded();
+          await ensureServerCacheFromFirestore();
         }
         const entries = Object.values(serverCache.entries)
           .filter(e => {
@@ -2291,7 +2184,7 @@ async function handleApiRequest(req, res) {
       case 'getEntry': {
         const { entryId } = payload;
         if (Object.keys(serverCache.entries).length === 0) {
-          await ensureServerCacheSeeded();
+          await ensureServerCacheFromFirestore();
         }
         const cached = serverCache.entries[entryId];
         if (!cached) {
@@ -2382,45 +2275,33 @@ async function handleApiRequest(req, res) {
         return res.json({ ok: true, count: matchIds.length, _engine: 'pdp-server-db' });
       }
 
-      // 13. 포토 일지 목록 (전용 서버 DB 최우선 즉시 응답 -> 0 Firestore 읽기)
+      // 13. 포토 일지 목록 (전용 서버 DB 최우선 즉시 응답 -> 미보유 시 Firestore 단건 선수 조회)
       case 'listDiary': {
         const { playerId } = payload;
-        if (Object.keys(serverCache.diaries).length === 0) {
-          await ensureServerCacheSeeded();
-        }
         let diary = Object.values(serverCache.diaries)
           .filter(d => d && d.playerId === playerId)
           .map(d => ({ ...d, date: d.date ? formatDateKST(d.date) : '' }));
 
-        if (diary.length === 0 && playerId) {
+        if (diary.length === 0 && playerId && !circuitBreaker.check()) {
           try {
-            const ctrl = new AbortController();
-            const t = setTimeout(() => ctrl.abort(), 4500);
-            const dRes = await fetch(GAS_WEBAPP_URL, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({ action: 'listDiary', playerId: String(playerId) }),
-              signal: ctrl.signal
+            const dq = query(collection(db, 'diaries'), where('playerId', '==', String(playerId)), limit(80));
+            const snap = await fsOp(getDocs(dq), 2500);
+            snap.forEach(docSnap => {
+              const d = docSnap.data();
+              if (d) {
+                const cleanDate = formatDateKST(d.date);
+                const diaryId = d.diaryId || docSnap.id;
+                const item = {
+                  ...d,
+                  diaryId,
+                  playerId: String(playerId),
+                  date: cleanDate
+                };
+                serverCache.diaries[diaryId] = item;
+                diary.push(item);
+              }
             });
-            clearTimeout(t);
-            const dData = await dRes.json();
-            if (dData && dData.ok && Array.isArray(dData.diary)) {
-              dData.diary.forEach((d, idx) => {
-                if (d) {
-                  const cleanDate = formatDateKST(d.date);
-                  const diaryId = d.diaryId || `diary_${playerId}_${cleanDate}_${idx}`;
-                  const item = {
-                    ...d,
-                    diaryId,
-                    playerId: String(playerId),
-                    date: cleanDate
-                  };
-                  serverCache.diaries[diaryId] = item;
-                  diary.push(item);
-                }
-              });
-              persistServerCacheToDisk();
-            }
+            if (diary.length > 0) persistServerCacheToDisk();
           } catch (e) {}
         }
         return res.json({ ok: true, diary, _engine: 'pdp-server-db', _unlimited: true });
@@ -2513,8 +2394,8 @@ async function handleApiRequest(req, res) {
 
       // 20. 전체 대시보드 데이터 조회 (전용 서버 DB 즉시 응답 - 0 Firestore 읽기)
       case 'getAllData': {
-        if (Object.keys(serverCache.users).length === 0 || Object.keys(serverCache.diaries).length === 0) {
-          await ensureServerCacheSeeded();
+        if (Object.keys(serverCache.users).length === 0 || Object.keys(serverCache.entries).length === 0) {
+          await ensureServerCacheFromFirestore();
         }
         return res.json(getAllDataFromServerCache());
       }
@@ -2622,112 +2503,16 @@ async function handleApiRequest(req, res) {
         return res.json({ ok: true, viewUrl, directUrl: viewUrl, fileUrl: viewUrl, _engine: 'pdp-server-db' });
       }
 
-      // 26. 구글 스프레드시트 데이터 가져오기 (마이그레이션)
-      case 'importFromGoogleSheets': {
-        const { sheetUrl } = payload;
-        if (!sheetUrl) return res.json({ ok: false, error: '구글 스프레드시트 웹앱 URL을 입력해주세요.' });
-
-        try {
-          const gasRes = await fetch(sheetUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'getAllData', requesterId: 'admin' })
-          });
-          const gasData = await gasRes.json();
-          if (!gasData || !gasData.ok) {
-            return res.json({ ok: false, error: '구글 스프레드시트에서 데이터를 가져오지 못했습니다: ' + (gasData?.error || '응답 오류') });
-          }
-
-          let userCount = 0;
-          let entryCount = 0;
-          let diaryCount = 0;
-
-          if (Array.isArray(gasData.users)) {
-            for (const u of gasData.users) {
-              if (u.id) {
-                const userObj = {
-                  id: String(u.id),
-                  pw: u.pw || null,
-                  name: u.name || String(u.id),
-                  role: u.role || 'player',
-                  photo: u.photo || '',
-                  granted: u.granted !== false,
-                  isAdmin: u.isAdmin === true,
-                  isSynced: !!u.pw,
-                  importedAt: new Date().toISOString()
-                };
-                serverCache.users[String(u.id)] = userObj;
-                mirrorWriteToFirestore(setDoc(doc(db, 'users', String(u.id)), userObj, { merge: true }));
-                userCount++;
-              }
-            }
-          }
-
-          if (Array.isArray(gasData.entries)) {
-            for (const e of gasData.entries) {
-              const entryId = e.entryId || `entry_${e.playerId}_${e.type}_${e.weekStartDate}_${Date.now()}`;
-              e.entryId = entryId;
-              e.importedAt = new Date().toISOString();
-              serverCache.entries[entryId] = e;
-              mirrorWriteToFirestore(setDoc(doc(db, 'entries', entryId), e, { merge: true }));
-              entryCount++;
-            }
-          }
-
-          if (Array.isArray(gasData.users)) {
-            for (const u of gasData.users) {
-              if (u.role === 'player' && u.id) {
-                try {
-                  const dRes = await fetch(sheetUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                    body: JSON.stringify({ action: 'listDiary', playerId: String(u.id) })
-                  });
-                  const dData = await dRes.json();
-                  if (dData && dData.ok && Array.isArray(dData.diary)) {
-                    for (const d of dData.diary) {
-                      const cleanDate = formatDateKST(d.date);
-                      const diaryId = d.diaryId || `diary_${u.id}_${cleanDate}_${Date.now()}`;
-                      d.diaryId = diaryId;
-                      d.playerId = String(u.id);
-                      if (d.date) d.date = cleanDate;
-                      d.importedAt = new Date().toISOString();
-                      serverCache.diaries[diaryId] = d;
-                      mirrorWriteToFirestore(setDoc(doc(db, 'diaries', diaryId), d, { merge: true }));
-                      diaryCount++;
-                    }
-                  }
-                } catch (de) {
-                  console.warn('Diary import notice for player ' + u.id + ':', de.message);
-                }
-              }
-            }
-          }
-
-          persistServerCacheToDisk();
-          return res.json({
-            ok: true,
-            message: `성공적으로 데이터를 가져왔습니다. (선수/지도자: ${userCount}명, 훈련일지: ${entryCount}건, 포토일지: ${diaryCount}건)`,
-            userCount,
-            entryCount,
-            diaryCount,
-            _engine: 'pdp-server-db'
-          });
-        } catch (fetchErr) {
-          return res.json({ ok: false, error: '구글 스프레드시트 통신 실패: ' + fetchErr.message });
-        }
-      }
-
       case 'getUpdates': {
         const manifest = getServerUpdateManifest();
         return res.json({ ok: true, ...manifest });
       }
 
-      // 27. AI 종합 평가 생성 helpers & async job handlers (지도자 전용 · 주기화 일지 + 경기 평가만 분석)
+      // 26. AI 종합 평가 생성 helpers & async job handlers (지도자 전용 · 주기화 일지 + 경기 평가만 분석)
       case 'aiStartPlayerPlanJob': {
         const session = requireCoachSession(req, res);
         if (!session) return;
-        await ensureServerCacheSeeded();
+        await ensureServerCacheFromFirestore();
         cleanupAiGenerationJobs();
 
         const playerId = String(payload.playerId || '').trim();
@@ -2844,7 +2629,7 @@ async function handleApiRequest(req, res) {
       case 'aiGeneratePlayerPlan': {
         const session = requireCoachSession(req, res);
         if (!session) return;
-        await ensureServerCacheSeeded();
+        await ensureServerCacheFromFirestore();
 
         const playerId = String(payload.playerId || '').trim();
         const periodKey = String(payload.periodKey || '4w').trim();
@@ -2999,11 +2784,11 @@ async function handleApiRequest(req, res) {
     if (isQuotaOrTimeoutError(err)) {
       circuitBreaker.trip(err);
       if (action === 'getAllData') {
-        await ensureServerCacheSeeded();
+        await ensureServerCacheFromFirestore();
         return res.json(getAllDataFromServerCache());
       }
       if (action === 'listUsers') {
-        await ensureServerCacheSeeded();
+        await ensureServerCacheFromFirestore();
         return res.json({ ok: true, users: Object.values(serverCache.users).map(sanitizeUserForClient), _engine: 'pdp-server-db' });
       }
     }
