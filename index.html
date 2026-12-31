@@ -1497,9 +1497,9 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
       <div class="admin-modal-body">
         <div class="admin-form-field">
           <label>구분</label>
-          <select id="newAccRole"><option value="player">선수</option><option value="coach">지도자</option></select>
+          <select id="newAccRole" onchange="toggleAdminCreatePlayerFields()"><option value="player">선수</option><option value="coach">지도자</option></select>
         </div>
-        <div class="admin-form-field">
+        <div id="newAccCohortWrap" class="admin-form-field">
           <label>소속 연도 (입단 연도)</label>
           <input type="text" id="newAccCohort" value="2027" placeholder="예: 2027">
         </div>
@@ -1515,11 +1515,11 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
           <label>초기 비밀번호 (4자 이상)</label>
           <input type="text" id="newAccPw" value="1234" placeholder="예: 1234">
         </div>
-        <div class="admin-form-field">
+        <div id="newAccPositionWrap" class="admin-form-field">
           <label>포지션 (선택)</label>
           <input type="text" id="newAccPosition" placeholder="예: GK, CB, MF, WF">
         </div>
-        <div class="admin-form-field">
+        <div id="newAccMemoWrap" class="admin-form-field">
           <label>메모 (선택 · 비워두면 포지션 자동 표시)</label>
           <input type="text" id="newAccMemo" placeholder="예: GK">
         </div>
@@ -1648,15 +1648,15 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
       <div class="admin-modal-body">
         <input type="hidden" id="editAccTargetId">
         <div id="editAccSummary" class="admin-info-box" style="margin-bottom:14px;"></div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+        <div id="editAccRoleCohortRow" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
           <div class="admin-form-field">
             <label>구분</label>
-            <select id="editAccRole">
+            <select id="editAccRole" onchange="toggleAdminEditPlayerFields()">
               <option value="player">선수</option>
               <option value="coach">지도자</option>
             </select>
           </div>
-          <div class="admin-form-field">
+          <div id="editAccCohortWrap" class="admin-form-field">
             <label>소속 연도 (입단 연도)</label>
             <input type="text" id="editAccCohort" placeholder="예: 2027">
           </div>
@@ -1675,7 +1675,7 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
           <label>새 비밀번호 (변경하지 않으려면 비워두세요 · 4자 이상)</label>
           <input type="text" id="editAccNewPw" placeholder="변경할 비밀번호 입력 (현재 비밀번호 유지 시 공란)">
         </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+        <div id="editAccPlayerDetailsRow" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
           <div class="admin-form-field">
             <label>포지션</label>
             <input type="text" id="editAccPosition" placeholder="예: GK, CB, MF, WF">
@@ -1689,11 +1689,13 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
           <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:700; cursor:pointer; margin:0;">
             <input type="checkbox" id="editAccGranted" style="width:16px; height:16px;"> 가입 승인됨
           </label>
-          <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:700; cursor:pointer; margin:0;">
-            <input type="checkbox" id="editAccArchived" style="width:16px; height:16px;" onchange="document.getElementById('editAccArchivedYearWrap').style.display=this.checked?'inline-flex':'none';"> 졸업(보관) 처리
-          </label>
-          <span id="editAccArchivedYearWrap" style="display:none; align-items:center; gap:6px; font-size:12px;">
-            졸업연도: <input type="text" id="editAccArchivedYear" style="width:76px; height:30px; padding:0 8px; border:1px solid #cbd5e1; border-radius:5px;" placeholder="2026">
+          <span id="editAccArchivedWrap" style="display:inline-flex; gap:12px; align-items:center; flex-wrap:wrap;">
+            <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:700; cursor:pointer; margin:0;">
+              <input type="checkbox" id="editAccArchived" style="width:16px; height:16px;" onchange="document.getElementById('editAccArchivedYearWrap').style.display=this.checked?'inline-flex':'none';"> 졸업(보관) 처리
+            </label>
+            <span id="editAccArchivedYearWrap" style="display:none; align-items:center; gap:6px; font-size:12px;">
+              졸업연도: <input type="text" id="editAccArchivedYear" style="width:76px; height:30px; padding:0 8px; border:1px solid #cbd5e1; border-radius:5px;" placeholder="2026">
+            </span>
           </span>
         </div>
         <div id="editAccErr" style="color:var(--red); font-size:12px; font-weight:700; min-height:16px;"></div>
@@ -2182,21 +2184,23 @@ const clientVerifiedSessions = new Map();
 const CLIENT_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 function sanitizeClientUser(u) {
-  const isArchived = u && u.archived === true;
-  const cohort = String((u && u.cohort) || '2026').trim() || '2026';
+  const role = (u && (u.isAdmin || u.role === 'coach')) ? 'coach' : (u?.role || 'player');
+  const isCoach = role === 'coach';
+  const isArchived = !isCoach && u && u.archived === true;
+  const cohort = isCoach ? '' : (String((u && u.cohort) || '2026').trim() || '2026');
   return {
     id: u.id,
     name: u.name,
-    role: u.role || 'player',
+    role,
     photo: u.photo || '',
     granted: u.granted || false,
     isAdmin: u.isAdmin || false,
     cohort,
     archived: isArchived,
-    archivedYear: isArchived ? String(u.archivedYear || cohort) : String((u && u.archivedYear) || ''),
-    archivedAt: (u && u.archivedAt) || '',
-    memo: String((u && u.memo) || ''),
-    position: String((u && u.position) || '')
+    archivedYear: isArchived ? String(u.archivedYear || cohort) : '',
+    archivedAt: isArchived ? ((u && u.archivedAt) || '') : '',
+    memo: isCoach ? '' : String((u && u.memo) || ''),
+    position: isCoach ? '' : String((u && u.position) || '')
   };
 }
 
@@ -3071,10 +3075,11 @@ window.fcLocalStore = {
         const pw = String(payload.pw || '').trim();
         const name = String(payload.name || '').trim();
         const role = payload.role === 'coach' ? 'coach' : 'player';
-        const cohort = String(payload.cohort || '2027').trim() || '2027';
-        const position = String(payload.position || '').trim();
-        const rawMemo = String(payload.memo || '').trim();
-        const memo = rawMemo || position;
+        const isCoach = role === 'coach';
+        const cohort = isCoach ? '' : (String(payload.cohort || '2027').trim() || '2027');
+        const position = isCoach ? '' : String(payload.position || '').trim();
+        const rawMemo = isCoach ? '' : String(payload.memo || '').trim();
+        const memo = isCoach ? '' : (rawMemo || position);
         if (!id || !pw || !name) return { ok: false, error: '아이디, 비밀번호, 이름을 모두 입력해주세요.' };
         if (!isValidClientUserId(id)) return { ok: false, error: '아이디는 2~64자의 영문, 숫자, .(점), _, @, - 만 사용할 수 있습니다.' };
         if (pw.length < 4) return { ok: false, error: '비밀번호는 4자 이상 입력해주세요.' };
@@ -3099,10 +3104,12 @@ window.fcLocalStore = {
         const name = payload.name !== undefined ? String(payload.name).trim() : targetUser.name;
         const newPw = payload.newPw !== undefined ? String(payload.newPw).trim() : '';
         const role = payload.role === 'coach' ? 'coach' : (payload.role === 'player' ? 'player' : targetUser.role);
-        const cohort = payload.cohort !== undefined ? (String(payload.cohort).trim() || '2026') : (targetUser.cohort || '2026');
-        const position = payload.position !== undefined ? String(payload.position).trim() : String(targetUser.position || '');
-        const rawMemo = payload.memo !== undefined ? String(payload.memo).trim() : String(targetUser.memo || '');
-        const memo = rawMemo || position;
+        const effectiveRole = targetUser.isAdmin ? 'coach' : role;
+        const isCoach = effectiveRole === 'coach';
+        const cohort = isCoach ? '' : (payload.cohort !== undefined ? (String(payload.cohort).trim() || '2026') : (targetUser.cohort || '2026'));
+        const position = isCoach ? '' : (payload.position !== undefined ? String(payload.position).trim() : String(targetUser.position || ''));
+        const rawMemo = isCoach ? '' : (payload.memo !== undefined ? String(payload.memo).trim() : String(targetUser.memo || ''));
+        const memo = isCoach ? '' : (rawMemo || position);
         if (!name) return { ok: false, error: '이름을 입력해주세요.' };
         if (newId !== targetId) {
           if (!isValidClientUserId(newId)) return { ok: false, error: '아이디는 2~64자의 영문, 숫자, .(점), _, @, - 만 사용할 수 있습니다.' };
@@ -3113,10 +3120,16 @@ window.fcLocalStore = {
           targetUser.role = 'coach';
           targetUser.granted = true;
           targetUser.archived = false;
+          targetUser.archivedYear = '';
+          targetUser.archivedAt = '';
         } else {
           targetUser.role = role;
           if (typeof payload.granted === 'boolean') targetUser.granted = payload.granted;
-          if (typeof payload.archived === 'boolean') {
+          if (isCoach) {
+            targetUser.archived = false;
+            targetUser.archivedYear = '';
+            targetUser.archivedAt = '';
+          } else if (typeof payload.archived === 'boolean') {
             targetUser.archived = payload.archived;
             if (payload.archived) {
               targetUser.archivedYear = String(payload.archivedYear || cohort || '2026').trim();
@@ -3904,10 +3917,11 @@ window.runClientApi = async function(payload) {
         const pw = String(payload.pw || '').trim();
         const name = String(payload.name || '').trim();
         const role = payload.role === 'coach' ? 'coach' : 'player';
-        const cohort = String(payload.cohort || '2027').trim() || '2027';
-        const position = String(payload.position || '').trim();
-        const rawMemo = String(payload.memo || '').trim();
-        const memo = rawMemo || position;
+        const isCoach = role === 'coach';
+        const cohort = isCoach ? '' : (String(payload.cohort || '2027').trim() || '2027');
+        const position = isCoach ? '' : String(payload.position || '').trim();
+        const rawMemo = isCoach ? '' : String(payload.memo || '').trim();
+        const memo = isCoach ? '' : (rawMemo || position);
 
         if (!id || !pw || !name) return { ok: false, error: '아이디, 비밀번호, 이름을 모두 입력해주세요.' };
         if (!isValidClientUserId(id)) return { ok: false, error: '아이디는 2~64자의 영문, 숫자, .(점), _, @, - 만 사용할 수 있습니다.' };
@@ -3941,10 +3955,12 @@ window.runClientApi = async function(payload) {
         const name = payload.name !== undefined ? String(payload.name).trim() : targetUser.name;
         const newPw = payload.newPw !== undefined ? String(payload.newPw).trim() : '';
         const role = payload.role === 'coach' ? 'coach' : (payload.role === 'player' ? 'player' : targetUser.role);
-        const cohort = payload.cohort !== undefined ? (String(payload.cohort).trim() || '2026') : (targetUser.cohort || '2026');
-        const position = payload.position !== undefined ? String(payload.position).trim() : String(targetUser.position || '');
-        const rawMemo = payload.memo !== undefined ? String(payload.memo).trim() : String(targetUser.memo || '');
-        const memo = rawMemo || position;
+        const effectiveRole = targetUser.isAdmin ? 'coach' : role;
+        const isCoach = effectiveRole === 'coach';
+        const cohort = isCoach ? '' : (payload.cohort !== undefined ? (String(payload.cohort).trim() || '2026') : (targetUser.cohort || '2026'));
+        const position = isCoach ? '' : (payload.position !== undefined ? String(payload.position).trim() : String(targetUser.position || ''));
+        const rawMemo = isCoach ? '' : (payload.memo !== undefined ? String(payload.memo).trim() : String(targetUser.memo || ''));
+        const memo = isCoach ? '' : (rawMemo || position);
 
         if (!name) return { ok: false, error: '이름을 입력해주세요.' };
         if (newId !== targetId) {
@@ -3958,10 +3974,16 @@ window.runClientApi = async function(payload) {
           targetUser.role = 'coach';
           targetUser.granted = true;
           targetUser.archived = false;
+          targetUser.archivedYear = '';
+          targetUser.archivedAt = '';
         } else {
           targetUser.role = role;
           if (typeof payload.granted === 'boolean') targetUser.granted = payload.granted;
-          if (typeof payload.archived === 'boolean') {
+          if (isCoach) {
+            targetUser.archived = false;
+            targetUser.archivedYear = '';
+            targetUser.archivedAt = '';
+          } else if (typeof payload.archived === 'boolean') {
             targetUser.archived = payload.archived;
             if (payload.archived) {
               targetUser.archivedYear = String(payload.archivedYear || cohort || '2026').trim();
@@ -9076,6 +9098,15 @@ async function singleRestorePlayer(targetId, name) {
   } else await uiAlert(res.error || '복원 오류', '오류');
 }
 
+function toggleAdminCreatePlayerFields() {
+  const isCoach = document.getElementById('newAccRole')?.value === 'coach';
+  const show = isCoach ? 'none' : '';
+  ['newAccCohortWrap', 'newAccPositionWrap', 'newAccMemoWrap'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = show;
+  });
+}
+
 function openAdminCreateUserModal() {
   document.getElementById('newAccRole').value = 'player';
   document.getElementById('newAccCohort').value = '2027';
@@ -9085,17 +9116,19 @@ function openAdminCreateUserModal() {
   document.getElementById('newAccPosition').value = '';
   document.getElementById('newAccMemo').value = '';
   document.getElementById('newAccErr').innerText = '';
+  toggleAdminCreatePlayerFields();
   openAdminModal('adminCreateUserModal');
 }
 
 async function submitAdminCreateUser() {
   const role = document.getElementById('newAccRole').value;
-  const cohort = (document.getElementById('newAccCohort').value || '2027').trim();
+  const isCoach = role === 'coach';
+  const cohort = isCoach ? '' : (document.getElementById('newAccCohort').value || '2027').trim();
   const name = (document.getElementById('newAccName').value || '').trim();
   const id = (document.getElementById('newAccId').value || '').trim();
   const pw = (document.getElementById('newAccPw').value || '').trim();
-  const position = (document.getElementById('newAccPosition')?.value || '').trim();
-  const memo = (document.getElementById('newAccMemo').value || '').trim();
+  const position = isCoach ? '' : (document.getElementById('newAccPosition')?.value || '').trim();
+  const memo = isCoach ? '' : (document.getElementById('newAccMemo').value || '').trim();
   const errEl = document.getElementById('newAccErr');
   errEl.innerText = '';
   if (!name || !id || !pw) { errEl.innerText = '이름, 아이디, 비밀번호를 모두 입력해주세요.'; return; }
@@ -9118,9 +9151,10 @@ function openSelfAccountModal() {
     return;
   }
   const roleLabel = currentUser.role === 'player' ? '선수' : (currentUser.isAdmin ? '관리자' : '지도자');
+  const cohortText = currentUser.role === 'player' ? ` · ${esc(getCohortValue(currentUser))}년` : '';
   const infoEl = document.getElementById('selfAccInfoBox');
   if (infoEl) {
-    infoEl.innerHTML = `<strong>${esc(currentUser.name)}</strong> · ${roleLabel} · ${esc(getCohortValue(currentUser))}년<br>현재 로그인 아이디: <strong style="color:var(--red);">${esc(currentUser.id)}</strong>`;
+    infoEl.innerHTML = `<strong>${esc(currentUser.name)}</strong> · ${roleLabel}${cohortText}<br>현재 로그인 아이디: <strong style="color:var(--red);">${esc(currentUser.id)}</strong>`;
   }
   document.getElementById('selfNewId').value = currentUser.id || '';
   document.getElementById('selfNewPw').value = '';
@@ -9196,6 +9230,25 @@ async function submitSelfAccountUpdate() {
 }
 
 /* ---------- 🛡️ ADMIN 전용 · 계정 전체 수정 모달 ---------- */
+function toggleAdminEditPlayerFields() {
+  const isCoach = document.getElementById('editAccRole')?.value === 'coach';
+  const roleRow = document.getElementById('editAccRoleCohortRow');
+  const cohortWrap = document.getElementById('editAccCohortWrap');
+  const detailsRow = document.getElementById('editAccPlayerDetailsRow');
+  const archivedWrap = document.getElementById('editAccArchivedWrap');
+
+  if (roleRow) roleRow.style.gridTemplateColumns = isCoach ? '1fr' : '1fr 1fr';
+  if (cohortWrap) cohortWrap.style.display = isCoach ? 'none' : '';
+  if (detailsRow) detailsRow.style.display = isCoach ? 'none' : 'grid';
+  if (archivedWrap) archivedWrap.style.display = isCoach ? 'none' : 'inline-flex';
+  if (isCoach) {
+    const archEl = document.getElementById('editAccArchived');
+    const archYrWrap = document.getElementById('editAccArchivedYearWrap');
+    if (archEl) archEl.checked = false;
+    if (archYrWrap) archYrWrap.style.display = 'none';
+  }
+}
+
 async function openAdminEditUserModal(targetId) {
   if (!currentUser || !currentUser.isAdmin) {
     await uiAlert('관리자만 계정을 수정할 수 있습니다.', '접근 제한');
@@ -9208,25 +9261,27 @@ async function openAdminEditUserModal(targetId) {
     return;
   }
   const u = res.user;
+  const isCoach = u.isAdmin === true || u.role === 'coach';
   document.getElementById('editAccTargetId').value = u.id;
   document.getElementById('editAccSummary').innerHTML = `대상 계정: <strong>${esc(u.name)}</strong> (${esc(u.id)}) · 현재 비밀번호: <strong style="color:var(--red);">${u.hasPw ? esc(u.pw) : '미동기화'}</strong>`;
   const roleSel = document.getElementById('editAccRole');
-  roleSel.value = u.role === 'coach' ? 'coach' : 'player';
+  roleSel.value = isCoach ? 'coach' : 'player';
   roleSel.disabled = u.isAdmin === true;
-  document.getElementById('editAccCohort').value = u.cohort || '2026';
+  document.getElementById('editAccCohort').value = isCoach ? '' : (u.cohort || '2026');
   document.getElementById('editAccName').value = u.name || '';
   document.getElementById('editAccNewId').value = u.id || '';
   document.getElementById('editAccNewPw').value = '';
-  document.getElementById('editAccPosition').value = u.position || '';
-  document.getElementById('editAccMemo').value = u.memo || '';
+  document.getElementById('editAccPosition').value = isCoach ? '' : (u.position || '');
+  document.getElementById('editAccMemo').value = isCoach ? '' : (u.memo || '');
   const grantedEl = document.getElementById('editAccGranted');
   const archivedEl = document.getElementById('editAccArchived');
   grantedEl.checked = u.granted !== false;
   grantedEl.disabled = u.isAdmin === true;
-  archivedEl.checked = u.archived === true;
-  archivedEl.disabled = u.isAdmin === true;
-  document.getElementById('editAccArchivedYear').value = u.archivedYear || u.cohort || '2026';
-  document.getElementById('editAccArchivedYearWrap').style.display = u.archived ? 'inline-flex' : 'none';
+  archivedEl.checked = !isCoach && u.archived === true;
+  archivedEl.disabled = u.isAdmin === true || isCoach;
+  document.getElementById('editAccArchivedYear').value = isCoach ? '' : (u.archivedYear || u.cohort || '2026');
+  document.getElementById('editAccArchivedYearWrap').style.display = (!isCoach && u.archived) ? 'inline-flex' : 'none';
+  toggleAdminEditPlayerFields();
   document.getElementById('editAccErr').innerText = '';
   openAdminModal('adminEditUserModal');
 }
@@ -9234,15 +9289,16 @@ async function openAdminEditUserModal(targetId) {
 async function submitAdminEditUser() {
   const targetId = document.getElementById('editAccTargetId').value;
   const role = document.getElementById('editAccRole').value;
-  const cohort = (document.getElementById('editAccCohort').value || '2026').trim();
+  const isCoach = role === 'coach';
+  const cohort = isCoach ? '' : (document.getElementById('editAccCohort').value || '2026').trim();
   const name = (document.getElementById('editAccName').value || '').trim();
   const newId = (document.getElementById('editAccNewId').value || '').trim();
   const newPw = (document.getElementById('editAccNewPw').value || '').trim();
-  const position = (document.getElementById('editAccPosition').value || '').trim();
-  const memo = (document.getElementById('editAccMemo').value || '').trim();
+  const position = isCoach ? '' : (document.getElementById('editAccPosition').value || '').trim();
+  const memo = isCoach ? '' : (document.getElementById('editAccMemo').value || '').trim();
   const granted = document.getElementById('editAccGranted').checked;
-  const archived = document.getElementById('editAccArchived').checked;
-  const archivedYear = (document.getElementById('editAccArchivedYear').value || cohort).trim();
+  const archived = isCoach ? false : document.getElementById('editAccArchived').checked;
+  const archivedYear = isCoach ? '' : (document.getElementById('editAccArchivedYear').value || cohort).trim();
   const errEl = document.getElementById('editAccErr');
   errEl.innerText = '';
 
@@ -12637,6 +12693,14 @@ async function deleteBugReportAction(reportId) {
    - 배너 버전(id) 변경 시 기존 7일 안보기와 무관하게 새 공지 즉시 노출
    ========================================================================== */
 const UPDATES = [
+  {
+    id: 'v2.3.3',
+    date: '2026-12-30',
+    changes: [
+      '관리자 계정 수정·신규 계정 등록에서 지도자(코치) 역할을 선택하면 선수 전용 항목(소속·입단 연도, 포지션, 목록 요약 메모, 졸업 처리)을 화면에서 자동으로 숨기고 저장 시에도 제외하도록 개선',
+      '내 정보 확인 창에서도 지도자/관리자 계정에는 선수 전용 소속 연도 표기가 노출되지 않도록 정리'
+    ]
+  },
   {
     id: 'v2.3.2',
     date: '2026-12-30',

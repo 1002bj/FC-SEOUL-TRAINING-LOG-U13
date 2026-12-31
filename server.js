@@ -1703,21 +1703,23 @@ function migrateUserId(oldId, newId, updatedName) {
 }
 
 function sanitizeUserForClient(u) {
-  const isArchived = u.archived === true;
-  const cohort = String(u.cohort || '2026').trim() || '2026';
+  const role = (u.isAdmin || u.role === 'coach') ? 'coach' : (u.role || 'player');
+  const isCoach = role === 'coach';
+  const isArchived = !isCoach && u.archived === true;
+  const cohort = isCoach ? '' : (String(u.cohort || '2026').trim() || '2026');
   return {
     id: u.id,
     name: u.name,
-    role: u.role || 'player',
+    role,
     photo: u.photo || '',
     granted: u.granted || false,
     isAdmin: u.isAdmin || false,
     cohort,
     archived: isArchived,
-    archivedYear: isArchived ? String(u.archivedYear || cohort) : String(u.archivedYear || ''),
-    archivedAt: u.archivedAt || '',
-    memo: String(u.memo || ''),
-    position: String(u.position || '')
+    archivedYear: isArchived ? String(u.archivedYear || cohort) : '',
+    archivedAt: isArchived ? (u.archivedAt || '') : '',
+    memo: isCoach ? '' : String(u.memo || ''),
+    position: isCoach ? '' : String(u.position || '')
   };
 }
 
@@ -2275,10 +2277,11 @@ async function handleApiRequest(req, res) {
         const pw = String(payload.pw || '').trim();
         const name = String(payload.name || '').trim();
         const role = payload.role === 'coach' ? 'coach' : 'player';
-        const cohort = String(payload.cohort || '2027').trim() || '2027';
-        const position = String(payload.position || '').trim();
-        const rawMemo = String(payload.memo || '').trim();
-        const memo = rawMemo || position;
+        const isCoach = role === 'coach';
+        const cohort = isCoach ? '' : (String(payload.cohort || '2027').trim() || '2027');
+        const position = isCoach ? '' : String(payload.position || '').trim();
+        const rawMemo = isCoach ? '' : String(payload.memo || '').trim();
+        const memo = isCoach ? '' : (rawMemo || position);
 
         if (!id || !pw || !name) {
           return res.json({ ok: false, error: '아이디, 비밀번호, 이름을 모두 입력해주세요.' });
@@ -2330,10 +2333,12 @@ async function handleApiRequest(req, res) {
         const name = payload.name !== undefined ? String(payload.name).trim() : targetUser.name;
         const newPw = payload.newPw !== undefined ? String(payload.newPw).trim() : '';
         const role = payload.role === 'coach' ? 'coach' : (payload.role === 'player' ? 'player' : targetUser.role);
-        const cohort = payload.cohort !== undefined ? (String(payload.cohort).trim() || '2026') : (targetUser.cohort || '2026');
-        const position = payload.position !== undefined ? String(payload.position).trim() : String(targetUser.position || '');
-        const rawMemo = payload.memo !== undefined ? String(payload.memo).trim() : String(targetUser.memo || '');
-        const memo = rawMemo || position;
+        const effectiveRole = targetUser.isAdmin ? 'coach' : role;
+        const isCoach = effectiveRole === 'coach';
+        const cohort = isCoach ? '' : (payload.cohort !== undefined ? (String(payload.cohort).trim() || '2026') : (targetUser.cohort || '2026'));
+        const position = isCoach ? '' : (payload.position !== undefined ? String(payload.position).trim() : String(targetUser.position || ''));
+        const rawMemo = isCoach ? '' : (payload.memo !== undefined ? String(payload.memo).trim() : String(targetUser.memo || ''));
+        const memo = isCoach ? '' : (rawMemo || position);
 
         if (!name) {
           return res.json({ ok: false, error: '이름을 입력해주세요.' });
@@ -2355,10 +2360,16 @@ async function handleApiRequest(req, res) {
           targetUser.role = 'coach';
           targetUser.granted = true;
           targetUser.archived = false;
+          targetUser.archivedYear = '';
+          targetUser.archivedAt = '';
         } else {
           targetUser.role = role;
           if (typeof payload.granted === 'boolean') targetUser.granted = payload.granted;
-          if (typeof payload.archived === 'boolean') {
+          if (isCoach) {
+            targetUser.archived = false;
+            targetUser.archivedYear = '';
+            targetUser.archivedAt = '';
+          } else if (typeof payload.archived === 'boolean') {
             targetUser.archived = payload.archived;
             if (payload.archived) {
               targetUser.archivedYear = String(payload.archivedYear || cohort || '2026').trim();
