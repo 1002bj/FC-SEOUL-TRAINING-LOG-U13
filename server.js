@@ -46,7 +46,9 @@ try {
   if (!fs.existsSync(UPLOADS_DB_DIR)) fs.mkdirSync(UPLOADS_DB_DIR, { recursive: true });
 } catch (e) {}
 
-const CIRCUIT_COOLDOWN_MS = 120 * 1000; // 120 seconds cooldown when quota exceeded
+const CIRCUIT_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes cooldown when quota exceeded or offline
+const WARM_SYNC_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes cooldown when server data exists
+const COLD_SYNC_COOLDOWN_MS = 90 * 1000; // 90 seconds cooldown when server data is cold/empty
 const FIRESTORE_OP_TIMEOUT_MS = 2800; // Fast 2.8s timeout to prevent infinite hang
 
 const circuitBreaker = {
@@ -62,12 +64,19 @@ const circuitBreaker = {
     }
     return true;
   },
+  remainingSec() {
+    if (!this.check()) return 0;
+    return Math.max(0, Math.ceil((CIRCUIT_COOLDOWN_MS - (Date.now() - this.openedAt)) / 1000));
+  },
   trip(err) {
     const msg = String(err?.message || err?.code || err || '');
+    const wasOpen = this.isOpen;
     this.isOpen = true;
     this.openedAt = Date.now();
     this.reason = msg;
-    console.warn(`[CircuitBreaker] OPENED for ${CIRCUIT_COOLDOWN_MS / 1000}s due to: ${msg}`);
+    if (!wasOpen) {
+      console.warn(`[CircuitBreaker] OPENED for ${CIRCUIT_COOLDOWN_MS / 1000}s due to: ${msg}`);
+    }
   }
 };
 
@@ -79,9 +88,16 @@ function isQuotaOrTimeoutError(err) {
     code.includes('resource-exhausted') ||
     code.includes('unavailable') ||
     code.includes('deadline-exceeded') ||
+    code.includes('econnreset') ||
+    code.includes('enotfound') ||
+    code.includes('etimedout') ||
     msg.includes('quota exceeded') ||
     msg.includes('resource-exhausted') ||
     msg.includes('firestore_timeout') ||
+    msg.includes('firestore_circuit_open') ||
+    msg.includes('fetch failed') ||
+    msg.includes('network') ||
+    msg.includes('offline') ||
     msg.includes('시간 초과') ||
     msg.includes('backoff')
   );
@@ -114,7 +130,7 @@ function fsOp(promise, timeoutMs = FIRESTORE_OP_TIMEOUT_MS) {
   });
 }
 
-// Persistent Server DB Engine (In-Memory + Disk Seed Cache + uploads_db)
+// Persistent Server DB Engine (In-Memory + Disk Seed Cache + uploads_db + pendingFirestore Queue)
 const serverCache = {
   users: {},
   entries: {},
@@ -123,8 +139,11 @@ const serverCache = {
   bugReports: {},
   aiEvaluations: {},
   files: {},
+  pendingFirestore: {},
+  digests: {},
   lastGetAllAt: 0,
-  lastListUsersAt: 0
+  lastListUsersAt: 0,
+  lastBulkSyncAt: 0
 };
 
 let geminiClient = null;
@@ -313,7 +332,7 @@ async function executePlayerAiPlanGeneration({ ai, playerId, aggregated, request
 
     serverCache.aiEvaluations[evalId] = record;
     persistServerCacheToDisk();
-    mirrorWriteToFirestore(setDoc(doc(db, 'aiEvaluations', evalId), record));
+    syncDocToFirestore('aiEvaluations', evalId, 'upsert');
 
     return { ok: true, evaluation: record };
   } catch (aiErr) {
@@ -548,16 +567,184 @@ function extractDataUrlToApiFile(value, prefix = 'img') {
     createdAt: new Date().toISOString()
   };
   saveUploadedFileToDisk(fileId, fileRecord);
-  mirrorWriteToFirestore(setDoc(doc(db, 'files', fileId), fileRecord));
+  serverCache.files[fileId] = fileRecord;
+  syncDocToFirestore('files', fileId, 'upsert', fileRecord);
   return `/api/files/${fileId}`;
 }
 
-function mirrorWriteToFirestore(opPromise) {
+function computeContentDigest(obj) {
+  if (obj === null || obj === undefined) return '';
+  try {
+    const stripVolatile = (val) => {
+      if (Array.isArray(val)) return val.map(stripVolatile);
+      if (val && typeof val === 'object') {
+        const out = {};
+        Object.keys(val).sort().forEach(k => {
+          if (k === 'updatedAt' || k === 'createdAt' || k === 'importedAt' || k === '_engine' || k === '_fromCache' || k === '_unlimited' || k === 'localOnly') return;
+          out[k] = stripVolatile(val[k]);
+        });
+        return out;
+      }
+      return val;
+    };
+    const str = JSON.stringify(stripVolatile(obj));
+    return crypto.createHash('sha1').update(str).digest('hex');
+  } catch (e) {
+    return String(Date.now());
+  }
+}
+
+function getServerCollectionBucket(col) {
+  if (col === 'users') return serverCache.users;
+  if (col === 'entries') return serverCache.entries;
+  if (col === 'diaries') return serverCache.diaries;
+  if (col === 'matchEvaluations') return serverCache.matchEvaluations;
+  if (col === 'bugReports') return serverCache.bugReports;
+  if (col === 'aiEvaluations') return serverCache.aiEvaluations;
+  if (col === 'files') return serverCache.files;
+  return null;
+}
+
+function resolveServerDocForSync(col, docId) {
+  if (col === 'files') {
+    return serverCache.files[docId] || getSavedFileFromDisk(docId) || null;
+  }
+  const bucket = getServerCollectionBucket(col);
+  return bucket ? (bucket[docId] || null) : null;
+}
+
+function enqueueServerPending(col, docId, op = 'upsert', reason = '', partialData = null) {
+  if (!col || !docId) return;
+  const key = `${col}:${docId}`;
+  serverCache.pendingFirestore[key] = {
+    key,
+    col,
+    docId: String(docId),
+    op: op === 'delete' ? 'delete' : 'upsert',
+    partialData: partialData || null,
+    updatedAt: new Date().toISOString(),
+    reason: String(reason || '').slice(0, 180)
+  };
+  persistServerCacheToDisk();
+}
+
+function getServerSyncStatusSnapshot() {
+  const pendingItems = Object.values(serverCache.pendingFirestore || {});
+  const hasData = Object.keys(serverCache.users).length > 0 || Object.keys(serverCache.entries).length > 0;
+  return {
+    ok: true,
+    pendingCount: pendingItems.length,
+    pendingKeys: pendingItems.map(item => item.key),
+    circuitOpen: circuitBreaker.check(),
+    cooldownRemainingSec: circuitBreaker.remainingSec(),
+    hasData,
+    counts: {
+      users: Object.keys(serverCache.users).length,
+      entries: Object.keys(serverCache.entries).length,
+      diaries: Object.keys(serverCache.diaries).length,
+      matches: Object.keys(serverCache.matchEvaluations).length,
+      bugReports: Object.keys(serverCache.bugReports).length,
+      aiEvaluations: Object.keys(serverCache.aiEvaluations).length
+    }
+  };
+}
+
+function syncDocToFirestore(col, docId, op = 'upsert', partialData = null, options = {}) {
+  if (!col || !docId) return;
+  const cleanId = String(docId);
+  const key = `${col}:${cleanId}`;
+  const isDelete = op === 'delete';
+  const fullRecord = !isDelete ? resolveServerDocForSync(col, cleanId) : null;
+  const writeData = isDelete ? null : (fullRecord || partialData);
+
+  if (!isDelete && !writeData) return;
+
+  if (!isDelete && !options.force && !partialData) {
+    const nextDigest = computeContentDigest(writeData);
+    if (nextDigest && serverCache.digests[key] === nextDigest && !serverCache.pendingFirestore[key]) {
+      return;
+    }
+  }
+
   if (circuitBreaker.check()) {
-    if (opPromise && typeof opPromise.catch === 'function') opPromise.catch(() => {});
+    enqueueServerPending(col, cleanId, op, circuitBreaker.reason || 'CIRCUIT_OPEN', partialData);
     return;
   }
-  fsOp(opPromise, 3000).catch(() => {});
+
+  const targetRef = doc(db, col, cleanId);
+  const fsPromise = isDelete
+    ? deleteDoc(targetRef)
+    : setDoc(targetRef, partialData ? { ...partialData } : { ...writeData }, { merge: true });
+
+  fsOp(fsPromise, 3000)
+    .then(() => {
+      if (serverCache.pendingFirestore[key]) {
+        delete serverCache.pendingFirestore[key];
+      }
+      if (isDelete) {
+        delete serverCache.digests[key];
+      } else if (fullRecord) {
+        serverCache.digests[key] = computeContentDigest(fullRecord);
+      }
+      persistServerCacheToDisk();
+    })
+    .catch((err) => {
+      enqueueServerPending(col, cleanId, op, err?.message || err?.code || 'WRITE_FAILED', partialData);
+    });
+}
+
+let serverFlushPromise = null;
+async function flushServerPendingFirestore() {
+  const keys = Object.keys(serverCache.pendingFirestore || {});
+  if (keys.length === 0) return { flushed: 0, remaining: 0, skipped: false };
+  if (circuitBreaker.check()) return { flushed: 0, remaining: keys.length, skipped: true };
+  if (serverFlushPromise) return serverFlushPromise;
+
+  serverFlushPromise = (async () => {
+    let flushed = 0;
+    for (const key of keys) {
+      if (circuitBreaker.check()) break;
+      const item = serverCache.pendingFirestore[key];
+      if (!item || !item.col || !item.docId) {
+        delete serverCache.pendingFirestore[key];
+        continue;
+      }
+      try {
+        const targetRef = doc(db, item.col, item.docId);
+        if (item.op === 'delete') {
+          await fsOp(deleteDoc(targetRef), 3000);
+          delete serverCache.digests[key];
+        } else {
+          const freshRecord = resolveServerDocForSync(item.col, item.docId);
+          const payloadData = freshRecord || item.partialData;
+          if (!payloadData) {
+            delete serverCache.pendingFirestore[key];
+            continue;
+          }
+          await fsOp(setDoc(targetRef, { ...payloadData }, { merge: true }), 3000);
+          if (freshRecord) {
+            serverCache.digests[key] = computeContentDigest(freshRecord);
+          }
+        }
+        delete serverCache.pendingFirestore[key];
+        flushed++;
+      } catch (err) {
+        item.reason = String(err?.message || err?.code || 'FLUSH_FAILED').slice(0, 180);
+        item.failedAt = new Date().toISOString();
+        if (isQuotaOrTimeoutError(err)) break;
+      }
+    }
+    persistServerCacheToDisk();
+    return {
+      flushed,
+      remaining: Object.keys(serverCache.pendingFirestore || {}).length,
+      skipped: circuitBreaker.check()
+    };
+  })().finally(() => {
+    serverFlushPromise = null;
+  });
+
+  return serverFlushPromise;
 }
 
 function loadServerCacheFromDisk() {
@@ -573,6 +760,12 @@ function loadServerCacheFromDisk() {
           if (parsed.matchEvaluations) serverCache.matchEvaluations = { ...serverCache.matchEvaluations, ...parsed.matchEvaluations };
           if (parsed.bugReports) serverCache.bugReports = { ...serverCache.bugReports, ...parsed.bugReports };
           if (parsed.aiEvaluations) serverCache.aiEvaluations = { ...serverCache.aiEvaluations, ...parsed.aiEvaluations };
+          if (parsed.pendingFirestore && typeof parsed.pendingFirestore === 'object') {
+            serverCache.pendingFirestore = { ...serverCache.pendingFirestore, ...parsed.pendingFirestore };
+          }
+          if (parsed.digests && typeof parsed.digests === 'object') {
+            serverCache.digests = { ...serverCache.digests, ...parsed.digests };
+          }
         }
       }
     } catch (e) {
@@ -610,6 +803,8 @@ function persistServerCacheToDisk() {
         matchEvaluations: serverCache.matchEvaluations,
         bugReports: serverCache.bugReports,
         aiEvaluations: serverCache.aiEvaluations,
+        pendingFirestore: serverCache.pendingFirestore,
+        digests: serverCache.digests,
         savedAt: new Date().toISOString()
       };
       const serialized = JSON.stringify(payload);
@@ -623,13 +818,19 @@ function persistServerCacheToDisk() {
 loadServerCacheFromDisk();
 
 let firestoreSeedPromise = null;
-async function ensureServerCacheFromFirestore() {
+async function ensureServerCacheFromFirestore(forceRefresh = false) {
   const hasUsers = Object.keys(serverCache.users).length > 0;
   const hasEntries = Object.keys(serverCache.entries).length > 0;
-  if (hasUsers && hasEntries) return;
+  const hasWarmData = hasUsers && hasEntries;
+  if (!forceRefresh && hasWarmData) return;
+
+  const elapsed = Date.now() - (serverCache.lastBulkSyncAt || 0);
+  const cooldownMs = hasWarmData ? WARM_SYNC_COOLDOWN_MS : COLD_SYNC_COOLDOWN_MS;
+  if (!forceRefresh && elapsed < cooldownMs) return;
   if (circuitBreaker.check()) return;
   if (firestoreSeedPromise) return firestoreSeedPromise;
   firestoreSeedPromise = (async () => {
+    serverCache.lastBulkSyncAt = Date.now();
     try {
       const [usersRes, entriesRes, matchesRes, aiRes] = await Promise.allSettled([
         fsOp(getDocs(query(collection(db, 'users'), limit(250))), 2600),
@@ -642,7 +843,11 @@ async function ensureServerCacheFromFirestore() {
           const u = d.data();
           if (u && (u.id || d.id)) {
             const uid = String(u.id || d.id);
-            serverCache.users[uid] = { ...(serverCache.users[uid] || {}), ...u, id: uid };
+            const pendingKey = `users:${uid}`;
+            if (!serverCache.pendingFirestore[pendingKey]) {
+              serverCache.users[uid] = { ...(serverCache.users[uid] || {}), ...u, id: uid };
+              serverCache.digests[pendingKey] = computeContentDigest(serverCache.users[uid]);
+            }
           }
         });
       }
@@ -651,8 +856,12 @@ async function ensureServerCacheFromFirestore() {
           const e = d.data();
           if (e && (e.entryId || d.id)) {
             const eid = String(e.entryId || d.id);
-            if (e.weekStartDate) e.weekStartDate = formatDateKST(e.weekStartDate);
-            serverCache.entries[eid] = { ...e, entryId: eid };
+            const pendingKey = `entries:${eid}`;
+            if (!serverCache.pendingFirestore[pendingKey]) {
+              if (e.weekStartDate) e.weekStartDate = formatDateKST(e.weekStartDate);
+              serverCache.entries[eid] = { ...e, entryId: eid };
+              serverCache.digests[pendingKey] = computeContentDigest(serverCache.entries[eid]);
+            }
           }
         });
       }
@@ -661,8 +870,12 @@ async function ensureServerCacheFromFirestore() {
           const m = d.data();
           if (m && (m.matchId || m.id || d.id)) {
             const mid = String(m.matchId || m.id || d.id);
-            if (m.matchDate) m.matchDate = formatDateKST(m.matchDate);
-            serverCache.matchEvaluations[mid] = { ...m, matchId: mid, id: mid };
+            const pendingKey = `matchEvaluations:${mid}`;
+            if (!serverCache.pendingFirestore[pendingKey]) {
+              if (m.matchDate) m.matchDate = formatDateKST(m.matchDate);
+              serverCache.matchEvaluations[mid] = { ...m, matchId: mid, id: mid };
+              serverCache.digests[pendingKey] = computeContentDigest(serverCache.matchEvaluations[mid]);
+            }
           }
         });
       }
@@ -671,7 +884,11 @@ async function ensureServerCacheFromFirestore() {
           const ev = d.data();
           if (ev && (ev.evalId || d.id)) {
             const eid = String(ev.evalId || d.id);
-            serverCache.aiEvaluations[eid] = { ...ev, evalId: eid };
+            const pendingKey = `aiEvaluations:${eid}`;
+            if (!serverCache.pendingFirestore[pendingKey]) {
+              serverCache.aiEvaluations[eid] = { ...ev, evalId: eid };
+              serverCache.digests[pendingKey] = computeContentDigest(serverCache.aiEvaluations[eid]);
+            }
           }
         });
       }
@@ -829,6 +1046,10 @@ app.get('/api/updates', (req, res) => {
   });
 });
 
+app.get('/api/pdp/syncStatus', (req, res) => {
+  res.json(getServerSyncStatusSnapshot());
+});
+
 // Static file serving
 app.use(express.static(__dirname, {
   setHeaders: (res, path) => {
@@ -847,14 +1068,25 @@ async function initDatabase() {
       users: Object.keys(serverCache.users).length,
       entries: Object.keys(serverCache.entries).length,
       diaries: Object.keys(serverCache.diaries).length,
-      matches: Object.keys(serverCache.matchEvaluations).length
+      matches: Object.keys(serverCache.matchEvaluations).length,
+      pendingFirestore: Object.keys(serverCache.pendingFirestore).length
     });
     await ensureServerCacheFromFirestore();
+    if (Object.keys(serverCache.pendingFirestore).length > 0 && !circuitBreaker.check()) {
+      await flushServerPendingFirestore();
+    }
   } catch (err) {
     console.warn('[Firebase] Database connection notice:', err.message);
   }
 }
 initDatabase().catch(err => console.warn('[Firebase init warning]', err));
+
+// Background auto-recovery flush every 60s when circuit breaker closes
+setInterval(() => {
+  if (Object.keys(serverCache.pendingFirestore || {}).length > 0 && !circuitBreaker.check()) {
+    flushServerPendingFirestore().catch(() => {});
+  }
+}, 60 * 1000);
 
 // File retrieval endpoint for uploaded photos / videos (Disk uploads_db FIRST -> Firestore fallback)
 app.get('/api/files/:id', async (req, res) => {
@@ -1411,7 +1643,7 @@ function migrateUserId(oldId, newId, updatedName) {
     delete serverCache.users[oldId];
     user.id = finalId;
     serverCache.users[finalId] = user;
-    mirrorWriteToFirestore(deleteDoc(doc(db, 'users', oldId)));
+    syncDocToFirestore('users', oldId, 'delete');
     for (const [, info] of activeSessions.entries()) {
       if (info && info.userId === oldId) {
         info.userId = finalId;
@@ -1428,7 +1660,7 @@ function migrateUserId(oldId, newId, updatedName) {
     e.playerId = finalId;
     if (finalName) e.playerName = finalName;
     if (e.entryId) {
-      mirrorWriteToFirestore(setDoc(doc(db, 'entries', e.entryId), { playerId: finalId, playerName: e.playerName || '' }, { merge: true }));
+      syncDocToFirestore('entries', e.entryId, 'upsert', { playerId: finalId, playerName: e.playerName || '' });
     }
   });
   Object.values(serverCache.diaries).forEach(d => {
@@ -1436,7 +1668,7 @@ function migrateUserId(oldId, newId, updatedName) {
     d.playerId = finalId;
     if (finalName) d.playerName = finalName;
     if (d.diaryId) {
-      mirrorWriteToFirestore(setDoc(doc(db, 'diaries', d.diaryId), { playerId: finalId, playerName: d.playerName || '' }, { merge: true }));
+      syncDocToFirestore('diaries', d.diaryId, 'upsert', { playerId: finalId, playerName: d.playerName || '' });
     }
   });
   Object.values(serverCache.matchEvaluations).forEach(m => {
@@ -1445,7 +1677,7 @@ function migrateUserId(oldId, newId, updatedName) {
     if (finalName) m.playerName = finalName;
     const mid = m.matchId || m.id;
     if (mid) {
-      mirrorWriteToFirestore(setDoc(doc(db, 'matchEvaluations', mid), { playerId: finalId, playerName: m.playerName || '' }, { merge: true }));
+      syncDocToFirestore('matchEvaluations', mid, 'upsert', { playerId: finalId, playerName: m.playerName || '' });
     }
   });
   Object.values(serverCache.bugReports).forEach(r => {
@@ -1453,7 +1685,7 @@ function migrateUserId(oldId, newId, updatedName) {
     r.userId = finalId;
     if (finalName) r.userName = finalName;
     if (r.id) {
-      mirrorWriteToFirestore(setDoc(doc(db, 'bugReports', r.id), { userId: finalId, userName: r.userName || '' }, { merge: true }));
+      syncDocToFirestore('bugReports', r.id, 'upsert', { userId: finalId, userName: r.userName || '' });
     }
   });
   Object.values(serverCache.aiEvaluations).forEach(ev => {
@@ -1461,11 +1693,11 @@ function migrateUserId(oldId, newId, updatedName) {
     ev.playerId = finalId;
     if (finalName) ev.playerName = finalName;
     if (ev.evalId) {
-      mirrorWriteToFirestore(setDoc(doc(db, 'aiEvaluations', ev.evalId), { playerId: finalId, playerName: ev.playerName || '' }, { merge: true }));
+      syncDocToFirestore('aiEvaluations', ev.evalId, 'upsert', { playerId: finalId, playerName: ev.playerName || '' });
     }
   });
 
-  mirrorWriteToFirestore(setDoc(doc(db, 'users', finalId), user, { merge: true }));
+  syncDocToFirestore('users', finalId, 'upsert');
   persistServerCacheToDisk();
   return user;
 }
@@ -1519,7 +1751,17 @@ function getAllDataFromServerCache() {
       .filter(ev => ev && ev.evalId)
       .map(ev => ({ ...ev }))
   );
-  return { ok: true, users, entries, matches, diaries, aiEvaluations, _engine: 'pdp-server-db', _unlimited: true };
+  return {
+    ok: true,
+    users,
+    entries,
+    matches,
+    diaries,
+    aiEvaluations,
+    syncStatus: getServerSyncStatusSnapshot(),
+    _engine: 'pdp-server-db',
+    _unlimited: true
+  };
 }
 
 // Main API Handler for Dedicated Unlimited Server DB Engine (/api/pdp/* & /api)
@@ -1563,7 +1805,7 @@ async function handleApiRequest(req, res) {
 
         serverCache.users[id] = newUser;
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(setDoc(doc(db, 'users', id), newUser));
+        syncDocToFirestore('users', id, 'upsert');
 
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
@@ -1712,18 +1954,18 @@ async function handleApiRequest(req, res) {
         user.isSynced = true;
         serverCache.users[id] = user;
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(updateDoc(doc(db, 'users', id), { pw: newPw, isSynced: true }));
+        syncDocToFirestore('users', id, 'upsert', { pw: newPw, isSynced: true });
 
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
       // 5. 사용자 목록 조회 (전용 서버 DB 즉시 응답 - 0 Firestore 읽기)
       case 'listUsers': {
-        if (Object.keys(serverCache.users).length === 0) {
-          await ensureServerCacheFromFirestore();
+        if (payload.forceRefresh || Object.keys(serverCache.users).length === 0) {
+          await ensureServerCacheFromFirestore(Boolean(payload.forceRefresh));
         }
         const users = Object.values(serverCache.users).map(sanitizeUserForClient);
-        return res.json({ ok: true, users, _engine: 'pdp-server-db', _unlimited: true });
+        return res.json({ ok: true, users, syncStatus: getServerSyncStatusSnapshot(), _engine: 'pdp-server-db', _unlimited: true });
       }
 
       // 6. 가입 승인 및 역할 지정 (관리자 전용)
@@ -1742,7 +1984,7 @@ async function handleApiRequest(req, res) {
         serverCache.users[targetId].role = safeRole;
         serverCache.users[targetId].granted = true;
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(updateDoc(doc(db, 'users', targetId), updates));
+        syncDocToFirestore('users', targetId, 'upsert', updates);
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
@@ -1755,7 +1997,7 @@ async function handleApiRequest(req, res) {
         }
         serverCache.users[targetId].granted = Boolean(granted);
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(updateDoc(doc(db, 'users', targetId), { granted: Boolean(granted) }));
+        syncDocToFirestore('users', targetId, 'upsert', { granted: Boolean(granted) });
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
@@ -1775,7 +2017,7 @@ async function handleApiRequest(req, res) {
           serverCache.users[userId].photo = safePhoto;
           persistServerCacheToDisk();
         }
-        mirrorWriteToFirestore(updateDoc(doc(db, 'users', userId), { photo: safePhoto }));
+        syncDocToFirestore('users', userId, 'upsert', { photo: safePhoto });
         return res.json({ ok: true, photo: safePhoto, _engine: 'pdp-server-db' });
       }
 
@@ -1837,7 +2079,7 @@ async function handleApiRequest(req, res) {
         const updatedUser = isIdChanged ? migrateUserId(currentId, targetNewId) : user;
         if (!isIdChanged) {
           persistServerCacheToDisk();
-          mirrorWriteToFirestore(setDoc(doc(db, 'users', currentId), { pw: updatedUser.pw, isSynced: true }, { merge: true }));
+          syncDocToFirestore('users', currentId, 'upsert', { pw: updatedUser.pw, isSynced: true });
         }
 
         const freshToken = issueSessionToken(updatedUser);
@@ -1859,43 +2101,34 @@ async function handleApiRequest(req, res) {
           return res.json({ ok: false, error: '삭제할 수 없는 계정입니다.' });
         }
         delete serverCache.users[targetId];
+        syncDocToFirestore('users', targetId, 'delete');
         if (deleteEntries) {
           Object.keys(serverCache.entries).forEach(k => {
-            if (serverCache.entries[k]?.playerId === targetId) delete serverCache.entries[k];
+            if (serverCache.entries[k]?.playerId === targetId) {
+              delete serverCache.entries[k];
+              syncDocToFirestore('entries', k, 'delete');
+            }
           });
           Object.keys(serverCache.diaries).forEach(k => {
-            if (serverCache.diaries[k]?.playerId === targetId) delete serverCache.diaries[k];
+            if (serverCache.diaries[k]?.playerId === targetId) {
+              delete serverCache.diaries[k];
+              syncDocToFirestore('diaries', k, 'delete');
+            }
           });
           Object.keys(serverCache.matchEvaluations).forEach(k => {
-            if (serverCache.matchEvaluations[k]?.playerId === targetId) delete serverCache.matchEvaluations[k];
+            if (serverCache.matchEvaluations[k]?.playerId === targetId) {
+              delete serverCache.matchEvaluations[k];
+              syncDocToFirestore('matchEvaluations', k, 'delete');
+            }
           });
           Object.keys(serverCache.aiEvaluations).forEach(k => {
-            if (serverCache.aiEvaluations[k]?.playerId === targetId) delete serverCache.aiEvaluations[k];
+            if (serverCache.aiEvaluations[k]?.playerId === targetId) {
+              delete serverCache.aiEvaluations[k];
+              syncDocToFirestore('aiEvaluations', k, 'delete');
+            }
           });
         }
         persistServerCacheToDisk();
-
-        if (!circuitBreaker.check()) {
-          (async () => {
-            try {
-              await fsOp(deleteDoc(doc(db, 'users', targetId)));
-              if (deleteEntries) {
-                const eq = query(collection(db, 'entries'), where('playerId', '==', targetId));
-                const eSnap = await fsOp(getDocs(eq));
-                await Promise.all(eSnap.docs.map(d => fsOp(deleteDoc(d.ref))));
-                const dq = query(collection(db, 'diaries'), where('playerId', '==', targetId));
-                const dSnap = await fsOp(getDocs(dq));
-                await Promise.all(dSnap.docs.map(d => fsOp(deleteDoc(d.ref))));
-                const mq = query(collection(db, 'matchEvaluations'), where('playerId', '==', targetId));
-                const mSnap = await fsOp(getDocs(mq));
-                await Promise.all(mSnap.docs.map(d => fsOp(deleteDoc(d.ref))));
-                const aq = query(collection(db, 'aiEvaluations'), where('playerId', '==', targetId));
-                const aSnap = await fsOp(getDocs(aq));
-                await Promise.all(aSnap.docs.map(d => fsOp(deleteDoc(d.ref))));
-              }
-            } catch (e) {}
-          })();
-        }
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
@@ -1984,7 +2217,7 @@ async function handleApiRequest(req, res) {
         targetUser.isSynced = true;
         serverCache.users[targetId] = targetUser;
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(updateDoc(doc(db, 'users', targetId), { pw: cleanPw, isSynced: true }));
+        syncDocToFirestore('users', targetId, 'upsert', { pw: cleanPw, isSynced: true });
 
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
@@ -2028,7 +2261,7 @@ async function handleApiRequest(req, res) {
             }
           }
           updatedIds.push(id);
-          mirrorWriteToFirestore(setDoc(doc(db, 'users', id), updates, { merge: true }));
+          syncDocToFirestore('users', id, 'upsert', updates);
         });
 
         persistServerCacheToDisk();
@@ -2079,7 +2312,7 @@ async function handleApiRequest(req, res) {
         };
         serverCache.users[id] = newUser;
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(setDoc(doc(db, 'users', id), newUser));
+        syncDocToFirestore('users', id, 'upsert');
 
         return res.json({ ok: true, user: sanitizeUserForClient(newUser), _engine: 'pdp-server-db' });
       }
@@ -2150,11 +2383,11 @@ async function handleApiRequest(req, res) {
         }
 
         const updatedUser = migrateUserId(targetId, newId, name);
-        mirrorWriteToFirestore(updateDoc(doc(db, 'users', updatedUser.id), {
+        syncDocToFirestore('users', updatedUser.id, 'upsert', {
           originSchool: deleteField(),
           fatherPhone: deleteField(),
           motherPhone: deleteField()
-        }));
+        });
         return res.json({
           ok: true,
           user: sanitizeUserForAdmin(updatedUser),
@@ -2193,18 +2426,48 @@ async function handleApiRequest(req, res) {
         return res.json({ ok: true, entry: cached, _engine: 'pdp-server-db', _unlimited: true });
       }
 
-      // 11. 주기화 일지 저장
+      // 11. 주기화 일지 저장 (0.7s localOnly 백업 또는 3s/수동 클라우드 동기화)
       case 'saveEntry': {
         const entry = payload.entry;
         if (!entry) return res.json({ ok: false, error: '저장할 일지 데이터가 없습니다.' });
         if (!entry.entryId) {
           entry.entryId = `entry_${entry.playerId}_${entry.type}_${entry.weekStartDate}_${Date.now()}`;
         }
-        entry.updatedAt = new Date().toISOString();
+        const key = `entries:${entry.entryId}`;
+        const prev = serverCache.entries[entry.entryId];
+        const prevDigest = prev ? computeContentDigest(prev) : '';
+        const nextDigest = computeContentDigest(entry);
+        const contentChanged = !prev || prevDigest !== nextDigest;
+        if (contentChanged || !entry.updatedAt) {
+          entry.updatedAt = new Date().toISOString();
+        }
         serverCache.entries[entry.entryId] = entry;
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(setDoc(doc(db, 'entries', entry.entryId), entry));
-        return res.json({ ok: true, entryId: entry.entryId, _engine: 'pdp-server-db' });
+
+        if (payload.localOnly === true) {
+          // 0.7s 자동저장 1단계: 서버 캐시만 즉시 보관하고 미전송 대기열 표시
+          if (contentChanged || !serverCache.digests[key] || serverCache.digests[key] !== nextDigest) {
+            enqueueServerPending('entries', entry.entryId, 'upsert', 'LOCAL_DRAFT_BACKUP');
+          }
+          return res.json({
+            ok: true,
+            entryId: entry.entryId,
+            localOnly: true,
+            syncStatus: getServerSyncStatusSnapshot(),
+            _engine: 'pdp-server-db'
+          });
+        }
+
+        if (contentChanged || serverCache.digests[key] !== nextDigest || serverCache.pendingFirestore[key]) {
+          syncDocToFirestore('entries', entry.entryId, 'upsert', null, { force: payload.forceCloudSync === true });
+        }
+        return res.json({
+          ok: true,
+          entryId: entry.entryId,
+          skippedNoop: !contentChanged && serverCache.digests[key] === nextDigest && !serverCache.pendingFirestore[key],
+          syncStatus: getServerSyncStatusSnapshot(),
+          _engine: 'pdp-server-db'
+        });
       }
 
       // 12. 주기화 일지 삭제
@@ -2212,8 +2475,8 @@ async function handleApiRequest(req, res) {
         const { entryId } = payload;
         delete serverCache.entries[entryId];
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(deleteDoc(doc(db, 'entries', entryId)));
-        return res.json({ ok: true, _engine: 'pdp-server-db' });
+        syncDocToFirestore('entries', entryId, 'delete');
+        return res.json({ ok: true, syncStatus: getServerSyncStatusSnapshot(), _engine: 'pdp-server-db' });
       }
 
       // 12-1. 주기화 일지 정보(이름, 시작일, 유형) 단건 수정 및 이동
@@ -2229,7 +2492,7 @@ async function handleApiRequest(req, res) {
           Object.assign(serverCache.entries[entryId], updates);
           persistServerCacheToDisk();
         }
-        mirrorWriteToFirestore(setDoc(doc(db, 'entries', entryId), updates, { merge: true }));
+        syncDocToFirestore('entries', entryId, 'upsert', updates);
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
@@ -2248,7 +2511,7 @@ async function handleApiRequest(req, res) {
           if (serverCache.entries[id]) {
             Object.assign(serverCache.entries[id], updates);
           }
-          mirrorWriteToFirestore(setDoc(doc(db, 'entries', id), updates, { merge: true }));
+          syncDocToFirestore('entries', id, 'upsert', updates);
         });
         persistServerCacheToDisk();
         return res.json({ ok: true, count: entryIds.length, _engine: 'pdp-server-db' });
@@ -2269,7 +2532,7 @@ async function handleApiRequest(req, res) {
           if (serverCache.matchEvaluations[id]) {
             Object.assign(serverCache.matchEvaluations[id], updates);
           }
-          mirrorWriteToFirestore(setDoc(doc(db, 'matchEvaluations', id), updates, { merge: true }));
+          syncDocToFirestore('matchEvaluations', id, 'upsert', updates);
         });
         persistServerCacheToDisk();
         return res.json({ ok: true, count: matchIds.length, _engine: 'pdp-server-db' });
@@ -2320,12 +2583,13 @@ async function handleApiRequest(req, res) {
           date: cleanDate,
           photoUrl: safePhotoUrl,
           memo: memo || '',
-          createdAt: new Date().toISOString()
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
         };
         serverCache.diaries[diaryId] = diaryData;
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(setDoc(doc(db, 'diaries', diaryId), diaryData));
-        return res.json({ ok: true, diaryId, photoUrl: safePhotoUrl, _engine: 'pdp-server-db' });
+        syncDocToFirestore('diaries', diaryId, 'upsert');
+        return res.json({ ok: true, diaryId, photoUrl: safePhotoUrl, syncStatus: getServerSyncStatusSnapshot(), _engine: 'pdp-server-db' });
       }
 
       // 15. 포토 일지 메모 수정
@@ -2333,9 +2597,10 @@ async function handleApiRequest(req, res) {
         const { diaryId, memo } = payload;
         if (serverCache.diaries[diaryId]) {
           serverCache.diaries[diaryId].memo = memo;
+          serverCache.diaries[diaryId].updatedAt = new Date().toISOString();
           persistServerCacheToDisk();
         }
-        mirrorWriteToFirestore(updateDoc(doc(db, 'diaries', diaryId), { memo }));
+        syncDocToFirestore('diaries', diaryId, 'upsert', { memo, updatedAt: new Date().toISOString() });
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
@@ -2344,8 +2609,8 @@ async function handleApiRequest(req, res) {
         const { diaryId } = payload;
         delete serverCache.diaries[diaryId];
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(deleteDoc(doc(db, 'diaries', diaryId)));
-        return res.json({ ok: true, _engine: 'pdp-server-db' });
+        syncDocToFirestore('diaries', diaryId, 'delete');
+        return res.json({ ok: true, syncStatus: getServerSyncStatusSnapshot(), _engine: 'pdp-server-db' });
       }
 
       // 17. 경기 평가 목록 조회 (전용 서버 DB 최우선 즉시 응답, 선수는 본인 것만/지도자는 전체 또는 선택한 선수)
@@ -2374,13 +2639,21 @@ async function handleApiRequest(req, res) {
           match.matchId = `match_${match.playerId}_${match.matchDate}_${Date.now()}`;
           match.id = match.matchId;
         }
-        match.updatedAt = new Date().toISOString();
+        const prevMatch = serverCache.matchEvaluations[match.matchId];
+        const prevDigest = prevMatch ? computeContentDigest(prevMatch) : '';
+        const nextDigest = computeContentDigest(match);
+        const key = `matchEvaluations:${match.matchId}`;
+        if (!prevMatch || prevDigest !== nextDigest || !match.updatedAt) {
+          match.updatedAt = new Date().toISOString();
+        }
         if (!match.createdAt) match.createdAt = new Date().toISOString();
 
         serverCache.matchEvaluations[match.matchId] = match;
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(setDoc(doc(db, 'matchEvaluations', match.matchId), match, { merge: true }));
-        return res.json({ ok: true, matchId: match.matchId, _engine: 'pdp-server-db' });
+        if (!prevMatch || prevDigest !== nextDigest || serverCache.digests[key] !== nextDigest || serverCache.pendingFirestore[key]) {
+          syncDocToFirestore('matchEvaluations', match.matchId, 'upsert');
+        }
+        return res.json({ ok: true, matchId: match.matchId, syncStatus: getServerSyncStatusSnapshot(), _engine: 'pdp-server-db' });
       }
 
       // 19. 경기 평가 삭제
@@ -2388,14 +2661,14 @@ async function handleApiRequest(req, res) {
         const { matchId } = payload;
         delete serverCache.matchEvaluations[matchId];
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(deleteDoc(doc(db, 'matchEvaluations', matchId)));
-        return res.json({ ok: true, _engine: 'pdp-server-db' });
+        syncDocToFirestore('matchEvaluations', matchId, 'delete');
+        return res.json({ ok: true, syncStatus: getServerSyncStatusSnapshot(), _engine: 'pdp-server-db' });
       }
 
-      // 20. 전체 대시보드 데이터 조회 (전용 서버 DB 즉시 응답 - 0 Firestore 읽기)
+      // 20. 전체 대시보드 데이터 조회 (전용 서버 DB 즉시 응답; 강제 새로고침 시에만 재조회)
       case 'getAllData': {
-        if (Object.keys(serverCache.users).length === 0 || Object.keys(serverCache.entries).length === 0) {
-          await ensureServerCacheFromFirestore();
+        if (payload.forceRefresh || Object.keys(serverCache.users).length === 0 || Object.keys(serverCache.entries).length === 0) {
+          await ensureServerCacheFromFirestore(Boolean(payload.forceRefresh));
         }
         return res.json(getAllDataFromServerCache());
       }
@@ -2432,7 +2705,7 @@ async function handleApiRequest(req, res) {
 
         serverCache.bugReports[reportId] = reportData;
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(setDoc(doc(db, 'bugReports', reportId), reportData));
+        syncDocToFirestore('bugReports', reportId, 'upsert');
         return res.json({ ok: true, report: reportData, _engine: 'pdp-server-db' });
       }
 
@@ -2468,7 +2741,7 @@ async function handleApiRequest(req, res) {
           Object.assign(serverCache.bugReports[reportId], updates);
           persistServerCacheToDisk();
         }
-        mirrorWriteToFirestore(updateDoc(doc(db, 'bugReports', reportId), updates));
+        syncDocToFirestore('bugReports', reportId, 'upsert', updates);
         return res.json({ ok: true, adminReply, adminReplyDate: dateStr, _engine: 'pdp-server-db' });
       }
 
@@ -2478,7 +2751,7 @@ async function handleApiRequest(req, res) {
         if (!reportId) return res.json({ ok: false, error: '제보 ID가 필요합니다.' });
         delete serverCache.bugReports[reportId];
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(deleteDoc(doc(db, 'bugReports', reportId)));
+        syncDocToFirestore('bugReports', reportId, 'delete');
         return res.json({ ok: true, _engine: 'pdp-server-db' });
       }
 
@@ -2497,10 +2770,91 @@ async function handleApiRequest(req, res) {
           createdAt: new Date().toISOString()
         };
         saveUploadedFileToDisk(fileId, fileRecord);
-        mirrorWriteToFirestore(setDoc(doc(db, 'files', fileId), fileRecord));
+        serverCache.files[fileId] = fileRecord;
+        syncDocToFirestore('files', fileId, 'upsert', fileRecord);
 
         const viewUrl = `/api/files/${fileId}`;
         return res.json({ ok: true, viewUrl, directUrl: viewUrl, fileUrl: viewUrl, _engine: 'pdp-server-db' });
+      }
+
+      case 'getSyncStatus': {
+        return res.json(getServerSyncStatusSnapshot());
+      }
+
+      case 'flushPendingFirestore': {
+        if (payload.force) {
+          circuitBreaker.isOpen = false;
+          circuitBreaker.reason = '';
+        }
+        const flushResult = await flushServerPendingFirestore();
+        return res.json({
+          ...getServerSyncStatusSnapshot(),
+          ...flushResult
+        });
+      }
+
+      case 'rehydrateServerFromClient': {
+        let restoredCount = 0;
+        const mergeNewest = (bucket, incomingMap, idKey) => {
+          if (!incomingMap || typeof incomingMap !== 'object') return;
+          Object.entries(incomingMap).forEach(([k, item]) => {
+            if (!item || typeof item !== 'object') return;
+            const docId = String(item[idKey] || k || '').trim();
+            if (!docId) return;
+            const existing = bucket[docId];
+            if (!existing) {
+              bucket[docId] = { ...item, [idKey]: docId };
+              restoredCount++;
+            } else {
+              const exTs = existing.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
+              const inTs = item.updatedAt ? new Date(item.updatedAt).getTime() : 0;
+              if (inTs > exTs) {
+                bucket[docId] = { ...existing, ...item, [idKey]: docId };
+                restoredCount++;
+              }
+            }
+          });
+        };
+
+        mergeNewest(serverCache.users, payload.users, 'id');
+        mergeNewest(serverCache.entries, payload.entries, 'entryId');
+        mergeNewest(serverCache.diaries, payload.diaries, 'diaryId');
+        mergeNewest(serverCache.matchEvaluations, payload.matches, 'matchId');
+        mergeNewest(serverCache.bugReports, payload.bugReports, 'id');
+        mergeNewest(serverCache.aiEvaluations, payload.aiEvaluations, 'evalId');
+
+        if (payload.pendingFirestore && typeof payload.pendingFirestore === 'object') {
+          Object.entries(payload.pendingFirestore).forEach(([k, item]) => {
+            if (!item || typeof item !== 'object') return;
+            const col = String(item.col || '').trim();
+            const docId = String(item.docId || '').trim();
+            if (!col || !docId) return;
+            const key = `${col}:${docId}`;
+            serverCache.pendingFirestore[key] = {
+              key,
+              col,
+              docId,
+              op: item.op === 'delete' ? 'delete' : 'upsert',
+              partialData: item.partialData || null,
+              updatedAt: item.updatedAt || new Date().toISOString(),
+              reason: String(item.reason || 'CLIENT_REHYDRATE').slice(0, 180)
+            };
+          });
+        }
+
+        if (restoredCount > 0 || (payload.pendingFirestore && Object.keys(payload.pendingFirestore).length > 0)) {
+          persistServerCacheToDisk();
+        }
+        const flushResult = (!circuitBreaker.check() && Object.keys(serverCache.pendingFirestore).length > 0)
+          ? await flushServerPendingFirestore()
+          : { flushed: 0, remaining: Object.keys(serverCache.pendingFirestore).length };
+
+        return res.json({
+          ...getServerSyncStatusSnapshot(),
+          restoredCount,
+          ...flushResult,
+          _engine: 'pdp-server-db'
+        });
       }
 
       case 'getUpdates': {
@@ -2758,7 +3112,7 @@ async function handleApiRequest(req, res) {
 
         serverCache.aiEvaluations[evalId] = record;
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(setDoc(doc(db, 'aiEvaluations', evalId), record, { merge: true }));
+        syncDocToFirestore('aiEvaluations', evalId, 'upsert');
 
         return res.json({ ok: true, evaluation: record, _engine: 'pdp-server-db' });
       }
@@ -2772,8 +3126,8 @@ async function handleApiRequest(req, res) {
         if (!evalId) return res.json({ ok: false, error: '삭제할 평가 ID가 필요합니다.' });
         delete serverCache.aiEvaluations[evalId];
         persistServerCacheToDisk();
-        mirrorWriteToFirestore(deleteDoc(doc(db, 'aiEvaluations', evalId)));
-        return res.json({ ok: true, _engine: 'pdp-server-db' });
+        syncDocToFirestore('aiEvaluations', evalId, 'delete');
+        return res.json({ ok: true, syncStatus: getServerSyncStatusSnapshot(), _engine: 'pdp-server-db' });
       }
 
       default:

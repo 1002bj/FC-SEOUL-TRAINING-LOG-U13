@@ -60,8 +60,15 @@ body { margin:0; font-family:'Apple SD Gothic Neo', sans-serif; background:var(-
 .topbar .brand { font-weight:900; cursor:pointer; white-space:nowrap; flex-shrink:0; }
 .topbar .brand span { color:var(--red); }
 .topbar .userinfo { font-size:12px; color:#cbd5e1; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-.topbar button { background:#334155; color:white; border:none; padding:6px 12px; border-radius:4px; font-size:11.5px; cursor:pointer; transition: background 0.2s; white-space:nowrap; flex-shrink:0; }
+.topbar button { background:#334155; color:white; border:none; padding:6px 12px; border-radius:4px; font-size:11.5px; cursor:pointer; transition: background 0.2s, border-color 0.2s; white-space:nowrap; flex-shrink:0; }
 .topbar button:hover { background: #475569; }
+.topbar button.sync-status-btn { display:inline-flex; align-items:center; gap:5px; font-weight:700; font-size:11px; padding:5px 10px; border:1px solid #475569; }
+.topbar button.sync-status-btn.sync-ok { background:#064e3b; color:#a7f3d0; border-color:#10b981; }
+.topbar button.sync-status-btn.sync-ok:hover { background:#065f46; }
+.topbar button.sync-status-btn.sync-pending { background:#92400e; color:#fef3c7; border-color:#f59e0b; }
+.topbar button.sync-status-btn.sync-pending:hover { background:#b45309; }
+.topbar button.sync-status-btn.sync-cooldown { background:#7c2d12; color:#fed7aa; border-color:#ea580c; }
+.topbar button.sync-status-btn.sync-cooldown:hover { background:#9a3412; }
 
 .layout { display:flex; min-height:calc(100vh - 53px); }
 .sidebar { width:300px; min-width:300px; background:white; padding:16px; flex-shrink:0; border-right:1px solid #cbd5e1; overflow-y:auto; }
@@ -1354,6 +1361,7 @@ tr.goal-row td:first-child, tr.score-row td:first-child, tr.question-row td:firs
     <div class="userinfo">
       <img id="userAvatar" src="" style="width:26px; height:26px; border-radius:50%; object-fit:cover; display:none;">
       <span id="userLabel"></span>
+      <button id="cloudSyncStatusBadge" class="sync-status-btn sync-ok" onclick="onCloudSyncBadgeClick()" title="클라우드 동기화 상태 (클릭하면 대기 항목 즉시 재전송)"><i class="fa fa-cloud"></i> <span id="cloudSyncStatusText">클라우드 연동됨</span></button>
       <button id="btnRefreshData" onclick="refreshCurrentCoachData()" style="display:none;"><i class="fa fa-sync-alt"></i> 새로고침</button>
       <button id="btnExportExcel" onclick="exportExcel()"><i class="fa fa-file-excel"></i> 엑셀 내보내기</button>
       <button id="btnSelfAccount" onclick="openSelfAccountModal()" style="display:none;"><i class="fa fa-user-pen"></i> 내 계정(ID/PW)</button>
@@ -1944,14 +1952,15 @@ const fbApp = initializeApp(firebaseConfig);
 const db = getFirestore(fbApp, firebaseConfig.firestoreDatabaseId || '(default)');
 
 // ============================================================================
-// 🛡️ Client-Side Firestore Quota Circuit Breaker + Timeout + localStorage Fallback
+// 🛡️ Client-Side Firestore Quota Circuit Breaker + IndexedDB + Pending Queue
 // ============================================================================
-const CIRCUIT_STORAGE_KEY = 'tj_quota_circuit_v1';
-const CIRCUIT_COOLDOWN_MS = 60 * 1000; // 60s cooldown when quota is exceeded
-const CLIENT_FS_TIMEOUT_MS = 2600; // 2.6s strict timeout so UI never hangs
+const CIRCUIT_STORAGE_KEY = 'tj_quota_circuit_v2';
+const CIRCUIT_COOLDOWN_MS = 10 * 60 * 1000; // 10분 할당량/오프라인 차단기
+const CLIENT_FS_TIMEOUT_MS = 2800; // UI 블로킹 방지 엄격 타임아웃
 
 function isQuotaOrTimeoutErr(err) {
   if (!err) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
   const code = String(err.code || '').toLowerCase();
   const msg = String(err.message || err.error || err || '').toLowerCase();
   return (
@@ -1965,7 +1974,13 @@ function isQuotaOrTimeoutErr(err) {
     msg.includes('시간 초과') ||
     msg.includes('timeout') ||
     msg.includes('aborted') ||
-    msg.includes('backoff')
+    msg.includes('backoff') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network') ||
+    msg.includes('offline') ||
+    msg.includes('internet_disconnected') ||
+    msg.includes('load failed')
   );
 }
 
@@ -1975,7 +1990,7 @@ window.isQuotaExceeded = isQuotaOrTimeoutErr;
 window.fcQuotaBreaker = {
   _state: (() => {
     try {
-      const raw = sessionStorage.getItem(CIRCUIT_STORAGE_KEY);
+      const raw = localStorage.getItem(CIRCUIT_STORAGE_KEY) || sessionStorage.getItem(CIRCUIT_STORAGE_KEY);
       return raw ? JSON.parse(raw) : { isOpen: false, openedAt: 0, reason: '' };
     } catch (e) {
       return { isOpen: false, openedAt: 0, reason: '' };
@@ -1989,28 +2004,38 @@ window.fcQuotaBreaker = {
     }
     return true;
   },
+  remainingSec() {
+    if (!this.isOpen()) return 0;
+    return Math.max(0, Math.ceil((CIRCUIT_COOLDOWN_MS - (Date.now() - this._state.openedAt)) / 1000));
+  },
   trip(err) {
     const reason = String(err?.message || err?.code || err || 'resource-exhausted');
     const wasOpen = this._state.isOpen;
     this._state = { isOpen: true, openedAt: Date.now(), reason };
-    try {
-      sessionStorage.setItem(CIRCUIT_STORAGE_KEY, JSON.stringify(this._state));
-    } catch (e) {}
+    const serialized = JSON.stringify(this._state);
+    try { localStorage.setItem(CIRCUIT_STORAGE_KEY, serialized); } catch (e) {}
+    try { sessionStorage.setItem(CIRCUIT_STORAGE_KEY, serialized); } catch (e) {}
     if (!wasOpen) {
-      console.warn('[QuotaCircuitBreaker] Tripped for 60s due to:', reason);
+      console.warn('[QuotaCircuitBreaker] Tripped for 10m due to:', reason);
     }
+    if (typeof window.updateCloudSyncStatusUi === 'function') window.updateCloudSyncStatusUi();
   },
   reset() {
     this._state = { isOpen: false, openedAt: 0, reason: '' };
-    try {
-      sessionStorage.removeItem(CIRCUIT_STORAGE_KEY);
-    } catch (e) {}
+    try { localStorage.removeItem(CIRCUIT_STORAGE_KEY); } catch (e) {}
+    try { sessionStorage.removeItem(CIRCUIT_STORAGE_KEY); } catch (e) {}
+    if (typeof window.updateCloudSyncStatusUi === 'function') window.updateCloudSyncStatusUi();
   }
 };
 
 function fsClientOp(promise, ms = CLIENT_FS_TIMEOUT_MS) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const err = new Error('OFFLINE_MODE: 네트워크 오프라인');
+    err.code = 'unavailable';
+    return Promise.reject(err);
+  }
   if (window.fcQuotaBreaker.isOpen()) {
-    const err = new Error('FIRESTORE_CIRCUIT_OPEN: Quota exceeded fallback active');
+    const err = new Error('FIRESTORE_CIRCUIT_OPEN: 10분 할당량 보호 모드 작동 중');
     err.code = 'resource-exhausted';
     return Promise.reject(err);
   }
@@ -2032,6 +2057,125 @@ function fsClientOp(promise, ms = CLIENT_FS_TIMEOUT_MS) {
       reject(err);
     });
   });
+}
+
+// ============================================================================
+// 🔐 Deterministic Content Digest + Browser IndexedDB + Pending Queue
+// ============================================================================
+function canonicalizeForDigest(val) {
+  if (val === null || val === undefined) return '';
+  if (Array.isArray(val)) return '[' + val.map(v => canonicalizeForDigest(v)).join(',') + ']';
+  if (typeof val === 'object') {
+    const keys = Object.keys(val).sort();
+    const parts = [];
+    for (const k of keys) {
+      if (k === 'updatedAt' || k === 'createdAt' || k === 'importedAt' || k === '_engine' || k === '_fromCache' || k === '_unlimited' || k === 'localOnly' || k === '_digestedAt') {
+        continue;
+      }
+      parts.push(JSON.stringify(k) + ':' + canonicalizeForDigest(val[k]));
+    }
+    return '{' + parts.join(',') + '}';
+  }
+  return JSON.stringify(val);
+}
+
+function computeClientContentDigest(obj) {
+  if (!obj || typeof obj !== 'object') return '';
+  const str = canonicalizeForDigest(obj);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c + (i & 255);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0') + '_' + str.length;
+}
+window.computeClientContentDigest = computeClientContentDigest;
+
+const IDB_NAME = 'fcseoul_pdp_offline_v1';
+const IDB_STORE = 'kv';
+const IDB_KEYS = ['users', 'entries', 'diaries', 'matches', 'bugReports', 'aiEvaluations', 'pendingFirestore', 'digests', 'syncMeta'];
+
+window.fcIdb = {
+  _dbPromise: null,
+  _hydrated: false,
+  open() {
+    if (this._dbPromise) return this._dbPromise;
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    this._dbPromise = new Promise(resolve => {
+      try {
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const dbInst = req.result;
+          if (!dbInst.objectStoreNames.contains(IDB_STORE)) {
+            dbInst.createObjectStore(IDB_STORE);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (e) {
+        resolve(null);
+      }
+    });
+    return this._dbPromise;
+  },
+  async get(key) {
+    const dbInst = await this.open();
+    if (!dbInst) return null;
+    return new Promise(resolve => {
+      try {
+        const tx = dbInst.transaction(IDB_STORE, 'readonly');
+        const store = tx.objectStore(IDB_STORE);
+        const req = store.get(key);
+        req.onsuccess = () => resolve(req.result ?? null);
+        req.onerror = () => resolve(null);
+      } catch (e) {
+        resolve(null);
+      }
+    });
+  },
+  async set(key, value) {
+    const dbInst = await this.open();
+    if (!dbInst) return false;
+    return new Promise(resolve => {
+      try {
+        const tx = dbInst.transaction(IDB_STORE, 'readwrite');
+        const store = tx.objectStore(IDB_STORE);
+        const req = store.put(value, key);
+        req.onsuccess = () => resolve(true);
+        req.onerror = () => resolve(false);
+      } catch (e) {
+        resolve(false);
+      }
+    });
+  },
+  async loadAll() {
+    const result = {};
+    const pairs = await Promise.all(IDB_KEYS.map(async k => [k, await this.get(k)]));
+    pairs.forEach(([k, val]) => {
+      if (val && typeof val === 'object') result[k] = val;
+    });
+    return result;
+  }
+};
+
+function colToLocalBucket(col) {
+  if (col === 'matchEvaluations') return 'matches';
+  return col;
+}
+function localBucketToCol(bucket) {
+  if (bucket === 'matches') return 'matchEvaluations';
+  return bucket;
+}
+function getIdFieldForBucket(bucket) {
+  if (bucket === 'entries') return 'entryId';
+  if (bucket === 'diaries') return 'diaryId';
+  if (bucket === 'matches') return 'matchId';
+  if (bucket === 'aiEvaluations') return 'evalId';
+  return 'id';
 }
 
 const clientVerifiedSessions = new Map();
@@ -2252,7 +2396,7 @@ async function migrateClientUserInFirestore(oldId, newId, userData) {
   return migrateLocalStoreUserId(window.fcLocalStore, oldId, finalId, cleanUser);
 }
 
-// LocalStorage Fallback Store (tj_local_cache_*)
+// 3중 안전 보관소: localStorage(즉시) + IndexedDB(대용량/원본사진) + pendingFirestore 대기열
 const LS_KEYS = {
   users: 'tj_cache_users_v1',
   entries: 'tj_cache_entries_v1',
@@ -2260,19 +2404,13 @@ const LS_KEYS = {
   matches: 'tj_cache_matches_v1',
   bugReports: 'tj_cache_bugreports_v1',
   aiEvaluations: 'tj_cache_aievals_v1',
-  syncMeta: 'tj_cache_sync_meta_v1'
+  syncMeta: 'tj_cache_sync_meta_v2',
+  pendingFirestore: 'tj_pending_firestore_v1',
+  digests: 'tj_cache_digests_v1'
 };
-const BULK_FS_SYNC_TTL_MS = 3 * 60 * 1000;
-const USERS_FS_SYNC_TTL_MS = 2 * 60 * 1000;
-
-function getBulkSyncMeta() {
-  return safeReadLS(LS_KEYS.syncMeta, { getAllDataAt: 0, listUsersAt: 0 });
-}
-
-function setBulkSyncMeta(patch) {
-  const cur = getBulkSyncMeta();
-  safeWriteLS(LS_KEYS.syncMeta, { ...cur, ...patch });
-}
+const WARM_FS_SYNC_TTL_MS = 10 * 60 * 1000; // 데이터 보유 시 F5 10분 쿨다운
+const COLD_FS_SYNC_TTL_MS = 90 * 1000;      // 데이터 비어 있을 때 F5 90초 쿨다운
+const USERS_FS_SYNC_TTL_MS = 10 * 60 * 1000;
 
 function safeReadLS(key, fallback = {}) {
   try {
@@ -2289,14 +2427,17 @@ function safeWriteLS(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch (e) {
-    // If localStorage is full, strip bulky base64 photos from cached items and retry
+    // 5MB localStorage 초과 시 큰 base64 이미지(photo/photoUrl)만 경량화하여 저장 (원본은 IndexedDB에 온전 보관)
     try {
       if (value && typeof value === 'object') {
         const slim = {};
         Object.keys(value).forEach(k => {
-          const item = { ...value[k] };
-          if (item.photo && item.photo.length > 2000) item.photo = '';
-          if (item.photoUrl && item.photoUrl.startsWith('data:') && item.photoUrl.length > 2000) item.photoUrl = '';
+          const item = value[k] && typeof value[k] === 'object' ? { ...value[k] } : value[k];
+          if (item && typeof item === 'object') {
+            if (typeof item.photo === 'string' && item.photo.length > 2000) item.photo = '';
+            if (typeof item.photoUrl === 'string' && item.photoUrl.startsWith('data:') && item.photoUrl.length > 2000) item.photoUrl = '';
+            if (typeof item.data === 'string' && item.data.length > 2000) item.data = '';
+          }
           slim[k] = item;
         });
         localStorage.setItem(key, JSON.stringify(slim));
@@ -2304,6 +2445,252 @@ function safeWriteLS(key, value) {
     } catch (e2) {}
   }
 }
+
+let _syncMetaMem = safeReadLS(LS_KEYS.syncMeta, { getAllDataAt: 0, listUsersAt: 0 });
+function getBulkSyncMeta() {
+  return _syncMetaMem || { getAllDataAt: 0, listUsersAt: 0 };
+}
+function setBulkSyncMeta(patch) {
+  _syncMetaMem = { ...getBulkSyncMeta(), ...patch };
+  safeWriteLS(LS_KEYS.syncMeta, _syncMetaMem);
+  window.fcIdb.set('syncMeta', _syncMetaMem);
+}
+
+window.fcDigestStore = {
+  mem: safeReadLS(LS_KEYS.digests, {}),
+  get(key) {
+    return this.mem[key] || '';
+  },
+  set(key, digest) {
+    if (!key || !digest) return;
+    this.mem[key] = digest;
+    safeWriteLS(LS_KEYS.digests, this.mem);
+    window.fcIdb.set('digests', this.mem);
+  },
+  del(key) {
+    if (!key || !this.mem[key]) return;
+    delete this.mem[key];
+    safeWriteLS(LS_KEYS.digests, this.mem);
+    window.fcIdb.set('digests', this.mem);
+  }
+};
+
+window.fcPendingQueue = {
+  mem: safeReadLS(LS_KEYS.pendingFirestore, {}),
+  _persist() {
+    safeWriteLS(LS_KEYS.pendingFirestore, this.mem);
+    window.fcIdb.set('pendingFirestore', this.mem);
+    if (typeof window.updateCloudSyncStatusUi === 'function') window.updateCloudSyncStatusUi();
+  },
+  enqueue(col, docId, op = 'upsert', reason = '', partialData = null) {
+    if (!col || !docId) return;
+    const cleanId = String(docId);
+    const key = `${col}:${cleanId}`;
+    this.mem[key] = {
+      key,
+      col,
+      docId: cleanId,
+      op: op === 'delete' ? 'delete' : 'upsert',
+      partialData: partialData || null,
+      updatedAt: new Date().toISOString(),
+      reason: String(reason || '').slice(0, 180)
+    };
+    this._persist();
+  },
+  remove(col, docId) {
+    if (!col || !docId) return;
+    const key = `${col}:${String(docId)}`;
+    if (this.mem[key]) {
+      delete this.mem[key];
+      this._persist();
+    }
+  },
+  has(col, docId) {
+    return Boolean(this.mem[`${col}:${String(docId)}`]);
+  },
+  count() {
+    return Object.keys(this.mem).length;
+  },
+  snapshot() {
+    return { ...this.mem };
+  }
+};
+
+function enqueuePendingForPayload(payload, result, reason = 'OFFLINE_OR_QUOTA') {
+  if (!payload || !payload.action) return;
+  const action = payload.action;
+  switch (action) {
+    case 'register':
+      if (payload.id) window.fcPendingQueue.enqueue('users', payload.id, 'upsert', reason);
+      break;
+    case 'resetPw':
+      if (payload.id) window.fcPendingQueue.enqueue('users', payload.id, 'upsert', reason);
+      break;
+    case 'setRoleAndApprove':
+    case 'setPermission':
+    case 'adminResetPw':
+      if (payload.targetId) window.fcPendingQueue.enqueue('users', payload.targetId, 'upsert', reason);
+      break;
+    case 'updateUserPhoto':
+      if (payload.userId) window.fcPendingQueue.enqueue('users', payload.userId, 'upsert', reason);
+      break;
+    case 'adminCreateUser':
+      if (payload.id) window.fcPendingQueue.enqueue('users', payload.id, 'upsert', reason);
+      break;
+    case 'updateSelfCredentials':
+      if (result?.oldId && result?.newId && result.oldId !== result.newId) {
+        window.fcPendingQueue.enqueue('users', result.oldId, 'delete', reason);
+        window.fcPendingQueue.enqueue('users', result.newId, 'upsert', reason);
+      } else if (result?.newId || payload.currentId) {
+        window.fcPendingQueue.enqueue('users', result?.newId || payload.currentId, 'upsert', reason);
+      }
+      break;
+    case 'adminUpdateUser':
+      if (result?.oldId && result?.newId && result.oldId !== result.newId) {
+        window.fcPendingQueue.enqueue('users', result.oldId, 'delete', reason);
+        window.fcPendingQueue.enqueue('users', result.newId, 'upsert', reason);
+      } else if (result?.newId || payload.targetId) {
+        window.fcPendingQueue.enqueue('users', result?.newId || payload.targetId, 'upsert', reason);
+      }
+      break;
+    case 'adminBatchArchive':
+      if (Array.isArray(payload.targetIds)) {
+        payload.targetIds.forEach(id => {
+          if (id) window.fcPendingQueue.enqueue('users', id, 'upsert', reason);
+        });
+      }
+      break;
+    case 'deleteUser':
+      if (payload.targetId) window.fcPendingQueue.enqueue('users', payload.targetId, 'delete', reason);
+      break;
+    case 'saveEntry': {
+      const eid = result?.entryId || payload.entry?.entryId;
+      if (eid) window.fcPendingQueue.enqueue('entries', eid, 'upsert', reason);
+      break;
+    }
+    case 'deleteEntry':
+      if (payload.entryId) window.fcPendingQueue.enqueue('entries', payload.entryId, 'delete', reason);
+      break;
+    case 'updateEntryMeta':
+      if (payload.entryId) window.fcPendingQueue.enqueue('entries', payload.entryId, 'upsert', reason);
+      break;
+    case 'batchUpdateEntryMeta':
+      if (Array.isArray(payload.entryIds)) {
+        payload.entryIds.forEach(id => {
+          if (id) window.fcPendingQueue.enqueue('entries', id, 'upsert', reason);
+        });
+      }
+      break;
+    case 'saveDiary':
+      if (result?.diaryId) window.fcPendingQueue.enqueue('diaries', result.diaryId, 'upsert', reason);
+      break;
+    case 'updateDiaryMemo':
+      if (payload.diaryId) window.fcPendingQueue.enqueue('diaries', payload.diaryId, 'upsert', reason);
+      break;
+    case 'deleteDiary':
+      if (payload.diaryId) window.fcPendingQueue.enqueue('diaries', payload.diaryId, 'delete', reason);
+      break;
+    case 'saveMatchEvaluation': {
+      const mid = result?.matchId || payload.match?.matchId || payload.match?.id;
+      if (mid) window.fcPendingQueue.enqueue('matchEvaluations', mid, 'upsert', reason);
+      break;
+    }
+    case 'deleteMatchEvaluation':
+      if (payload.matchId) window.fcPendingQueue.enqueue('matchEvaluations', payload.matchId, 'delete', reason);
+      break;
+    case 'batchUpdateMatchMeta':
+      if (Array.isArray(payload.matchIds)) {
+        payload.matchIds.forEach(id => {
+          if (id) window.fcPendingQueue.enqueue('matchEvaluations', id, 'upsert', reason);
+        });
+      }
+      break;
+    case 'submitBugReport':
+      if (result?.report?.id) window.fcPendingQueue.enqueue('bugReports', result.report.id, 'upsert', reason);
+      break;
+    case 'replyBugReport':
+      if (payload.reportId) window.fcPendingQueue.enqueue('bugReports', payload.reportId, 'upsert', reason);
+      break;
+    case 'deleteBugReport':
+      if (payload.reportId) window.fcPendingQueue.enqueue('bugReports', payload.reportId, 'delete', reason);
+      break;
+    case 'saveAiEvaluation': {
+      const eid = result?.evaluation?.evalId || payload.evaluation?.evalId;
+      if (eid) window.fcPendingQueue.enqueue('aiEvaluations', eid, 'upsert', reason);
+      break;
+    }
+    case 'deleteAiEvaluation':
+      if (payload.evalId) window.fcPendingQueue.enqueue('aiEvaluations', payload.evalId, 'delete', reason);
+      break;
+  }
+}
+window.enqueuePendingForPayload = enqueuePendingForPayload;
+
+let _clientFlushPromise = null;
+window.flushClientPendingFirestore = async function(force = false) {
+  if (force) {
+    window.fcQuotaBreaker.reset();
+  }
+  const keys = Object.keys(window.fcPendingQueue.mem);
+  if (keys.length === 0) return { ok: true, flushed: 0, remaining: 0, skipped: false };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: true, flushed: 0, remaining: keys.length, skipped: true };
+  }
+  if (window.fcQuotaBreaker.isOpen()) {
+    return { ok: true, flushed: 0, remaining: keys.length, skipped: true };
+  }
+  if (_clientFlushPromise) return _clientFlushPromise;
+
+  _clientFlushPromise = (async () => {
+    let flushed = 0;
+    for (const key of keys) {
+      if (window.fcQuotaBreaker.isOpen()) break;
+      const item = window.fcPendingQueue.mem[key];
+      if (!item || !item.col || !item.docId) {
+        if (window.fcPendingQueue.mem[key]) {
+          delete window.fcPendingQueue.mem[key];
+          window.fcPendingQueue._persist();
+        }
+        continue;
+      }
+      const bucket = colToLocalBucket(item.col);
+      try {
+        const ref = doc(db, item.col, item.docId);
+        if (item.op === 'delete') {
+          await fsClientOp(deleteDoc(ref), 3500);
+          window.fcDigestStore.del(key);
+          window.fcPendingQueue.remove(item.col, item.docId);
+          flushed++;
+        } else {
+          const freshRecord = (window.fcLocalStore.mem[bucket] && window.fcLocalStore.mem[bucket][item.docId]) || item.partialData || null;
+          if (!freshRecord) {
+            window.fcPendingQueue.remove(item.col, item.docId);
+            continue;
+          }
+          await fsClientOp(setDoc(ref, { ...freshRecord }, { merge: true }), 4000);
+          window.fcDigestStore.set(key, computeClientContentDigest(freshRecord));
+          window.fcPendingQueue.remove(item.col, item.docId);
+          flushed++;
+        }
+      } catch (err) {
+        console.warn('[flushClientPendingFirestore] Failed for', key, err?.message || err);
+        if (window.fcQuotaBreaker.isOpen()) break;
+      }
+    }
+    return {
+      ok: true,
+      flushed,
+      remaining: window.fcPendingQueue.count(),
+      skipped: false
+    };
+  })();
+
+  try {
+    return await _clientFlushPromise;
+  } finally {
+    _clientFlushPromise = null;
+  }
+};
 
 window.fcLocalStore = {
   mem: {
@@ -2317,6 +2704,7 @@ window.fcLocalStore = {
   save(col) {
     if (LS_KEYS[col] && this.mem[col]) {
       safeWriteLS(LS_KEYS[col], this.mem[col]);
+      window.fcIdb.set(col, this.mem[col]);
     }
   },
   upsertById(col, idField, item) {
@@ -2335,16 +2723,17 @@ window.fcLocalStore = {
     }
     if (!res || !res.ok) return;
     const action = payload?.action;
+    const isPending = (col, id) => window.fcPendingQueue.has(col, id);
     try {
       if (Array.isArray(res.users)) {
         res.users.forEach(u => {
-          if (u && u.id) {
+          if (u && u.id && !isPending('users', u.id)) {
             this.mem.users[u.id] = { ...(this.mem.users[u.id] || {}), ...u };
           }
         });
         this.save('users');
       }
-      if (res.user && res.user.id) {
+      if (res.user && res.user.id && !isPending('users', res.user.id)) {
         this.mem.users[res.user.id] = { ...(this.mem.users[res.user.id] || {}), ...res.user };
         if (payload && payload.pw) {
           this.mem.users[res.user.id].pw = payload.pw;
@@ -2354,11 +2743,11 @@ window.fcLocalStore = {
       }
       if (Array.isArray(res.entries)) {
         res.entries.forEach(e => {
-          if (e && e.entryId) this.mem.entries[e.entryId] = e;
+          if (e && e.entryId && !isPending('entries', e.entryId)) this.mem.entries[e.entryId] = e;
         });
         this.save('entries');
       }
-      if (res.entry && res.entry.entryId) {
+      if (res.entry && res.entry.entryId && !isPending('entries', res.entry.entryId)) {
         this.mem.entries[res.entry.entryId] = res.entry;
         this.save('entries');
       }
@@ -2371,42 +2760,42 @@ window.fcLocalStore = {
       }
       if (Array.isArray(res.diaries)) {
         res.diaries.forEach(d => {
-          if (d && d.diaryId) this.mem.diaries[d.diaryId] = d;
+          if (d && d.diaryId && !isPending('diaries', d.diaryId)) this.mem.diaries[d.diaryId] = d;
         });
         this.save('diaries');
       }
       if (Array.isArray(res.diary)) {
         res.diary.forEach(d => {
-          if (d && d.diaryId) this.mem.diaries[d.diaryId] = d;
+          if (d && d.diaryId && !isPending('diaries', d.diaryId)) this.mem.diaries[d.diaryId] = d;
         });
         this.save('diaries');
       }
       if (Array.isArray(res.matches)) {
         res.matches.forEach(m => {
           const mid = m?.matchId || m?.id;
-          if (mid) this.mem.matches[mid] = { ...m, matchId: mid, id: mid };
+          if (mid && !isPending('matchEvaluations', mid)) this.mem.matches[mid] = { ...m, matchId: mid, id: mid };
         });
         this.save('matches');
       }
       if (Array.isArray(res.reports)) {
         res.reports.forEach(r => {
-          if (r && r.id) this.mem.bugReports[r.id] = r;
+          if (r && r.id && !isPending('bugReports', r.id)) this.mem.bugReports[r.id] = r;
         });
         this.save('bugReports');
       }
       if (Array.isArray(res.aiEvaluations)) {
         res.aiEvaluations.forEach(ev => {
-          if (ev && ev.evalId) this.mem.aiEvaluations[ev.evalId] = ev;
+          if (ev && ev.evalId && !isPending('aiEvaluations', ev.evalId)) this.mem.aiEvaluations[ev.evalId] = ev;
         });
         this.save('aiEvaluations');
       }
       if (Array.isArray(res.evaluations)) {
         res.evaluations.forEach(ev => {
-          if (ev && ev.evalId) this.mem.aiEvaluations[ev.evalId] = ev;
+          if (ev && ev.evalId && !isPending('aiEvaluations', ev.evalId)) this.mem.aiEvaluations[ev.evalId] = ev;
         });
         this.save('aiEvaluations');
       }
-      if (res.evaluation && res.evaluation.evalId) {
+      if (res.evaluation && res.evaluation.evalId && !isPending('aiEvaluations', res.evaluation.evalId)) {
         this.mem.aiEvaluations[res.evaluation.evalId] = res.evaluation;
         this.save('aiEvaluations');
       }
@@ -2835,10 +3224,22 @@ window.fcLocalStore = {
         if (!entry.entryId) {
           entry.entryId = `entry_${entry.playerId}_${entry.type}_${entry.weekStartDate}_${Date.now()}`;
         }
-        entry.updatedAt = new Date().toISOString();
-        this.mem.entries[entry.entryId] = entry;
+        const prev = this.mem.entries[entry.entryId];
+        const prevDigest = prev ? computeClientContentDigest(prev) : '';
+        const nextDigest = computeClientContentDigest(entry);
+        const contentChanged = !prev || prevDigest !== nextDigest;
+        if (contentChanged || !entry.updatedAt) {
+          entry.updatedAt = new Date().toISOString();
+        }
+        this.mem.entries[entry.entryId] = { ...entry };
         this.save('entries');
-        return { ok: true, entryId: entry.entryId, _fromCache: true };
+        return {
+          ok: true,
+          entryId: entry.entryId,
+          localOnly: payload.localOnly === true,
+          skippedNoop: !contentChanged,
+          _fromCache: true
+        };
       }
 
       case 'deleteEntry': {
@@ -2941,11 +3342,15 @@ window.fcLocalStore = {
           match.matchId = match.id || `match_${match.playerId}_${match.matchDate}_${Date.now()}`;
         }
         match.id = match.matchId;
-        match.updatedAt = new Date().toISOString();
-        if (!match.createdAt) match.createdAt = new Date().toISOString();
-        this.mem.matches[match.matchId] = match;
+        const prev = this.mem.matches[match.matchId];
+        const prevDigest = prev ? computeClientContentDigest(prev) : '';
+        const nextDigest = computeClientContentDigest(match);
+        const contentChanged = !prev || prevDigest !== nextDigest;
+        if (contentChanged || !match.updatedAt) match.updatedAt = new Date().toISOString();
+        if (!match.createdAt) match.createdAt = prev?.createdAt || new Date().toISOString();
+        this.mem.matches[match.matchId] = { ...match };
         this.save('matches');
-        return { ok: true, matchId: match.matchId, _fromCache: true };
+        return { ok: true, matchId: match.matchId, skippedNoop: !contentChanged, _fromCache: true };
       }
 
       case 'deleteMatchEvaluation': {
@@ -3098,11 +3503,47 @@ window.fcLocalStore = {
 };
 
 window.runClientApi = async function(payload) {
-  if (window.fcQuotaBreaker.isOpen()) {
-    return window.fcLocalStore.handle(payload);
+  const action = payload.action;
+
+  if (action === 'getSyncStatus') {
+    const hasData = Object.keys(window.fcLocalStore.mem.users || {}).length > 0 ||
+      Object.keys(window.fcLocalStore.mem.entries || {}).length > 0;
+    return {
+      ok: true,
+      pendingCount: window.fcPendingQueue.count(),
+      pendingKeys: Object.keys(window.fcPendingQueue.mem),
+      circuitOpen: window.fcQuotaBreaker.isOpen(),
+      cooldownRemainingSec: window.fcQuotaBreaker.remainingSec(),
+      hasData,
+      _fromCache: true
+    };
   }
 
-  const action = payload.action;
+  if (action === 'flushPendingFirestore') {
+    return window.flushClientPendingFirestore(payload.force === true);
+  }
+
+  // 0.7초 로컬 임시 백업은 Firestore 호출 없이 즉시 로컬/IndexedDB 보관 + 대기열 기록
+  if (action === 'saveEntry' && payload.localOnly === true) {
+    const localRes = await window.fcLocalStore.handle(payload);
+    if (localRes && localRes.ok && localRes.entryId) {
+      const key = `entries:${localRes.entryId}`;
+      const nextDigest = computeClientContentDigest(window.fcLocalStore.mem.entries[localRes.entryId]);
+      if (!localRes.skippedNoop || window.fcDigestStore.get(key) !== nextDigest) {
+        window.fcPendingQueue.enqueue('entries', localRes.entryId, 'upsert', 'LOCAL_DRAFT_BACKUP');
+      }
+    }
+    return localRes;
+  }
+
+  if (window.fcQuotaBreaker.isOpen() || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    const fb = await window.fcLocalStore.handle(payload);
+    if (fb && fb.ok) {
+      enqueuePendingForPayload(payload, fb, window.fcQuotaBreaker.isOpen() ? 'CIRCUIT_OPEN' : 'OFFLINE');
+    }
+    return fb;
+  }
+
   try {
     let result;
     switch (action) {
@@ -3136,6 +3577,8 @@ window.runClientApi = async function(payload) {
         await fsClientOp(setDoc(userRef, newUser));
         window.fcLocalStore.mem.users[id] = newUser;
         window.fcLocalStore.save('users');
+        window.fcDigestStore.set(`users:${id}`, computeClientContentDigest(newUser));
+        window.fcPendingQueue.remove('users', id);
         return { ok: true };
       }
 
@@ -3216,14 +3659,18 @@ window.runClientApi = async function(payload) {
 
         await fsClientOp(updateDoc(userRef, { pw: newPw, isSynced: true }));
         window.fcLocalStore.upsertById('users', 'id', { ...user, id, pw: newPw, isSynced: true });
+        window.fcPendingQueue.remove('users', id);
         return { ok: true };
       }
 
       case 'listUsers': {
         const meta = getBulkSyncMeta();
-        if (!payload.forceRefresh && Object.keys(window.fcLocalStore.mem.users || {}).length > 0 && Date.now() - (meta.listUsersAt || 0) < USERS_FS_SYNC_TTL_MS) {
+        const hasUsers = Object.keys(window.fcLocalStore.mem.users || {}).length > 0;
+        const ttl = hasUsers ? WARM_FS_SYNC_TTL_MS : COLD_FS_SYNC_TTL_MS;
+        if (!payload.forceRefresh && Date.now() - (meta.listUsersAt || 0) < ttl) {
           return window.fcLocalStore.handle({ action: 'listUsers' });
         }
+        setBulkSyncMeta({ listUsersAt: Date.now() });
         const snap = await fsClientOp(getDocs(query(collection(db, 'users'), limit(250))));
         const users = [];
         snap.forEach(d => {
@@ -3231,8 +3678,7 @@ window.runClientApi = async function(payload) {
         });
         result = { ok: true, users };
         window.fcLocalStore.syncFromResponse(payload, result);
-        setBulkSyncMeta({ listUsersAt: Date.now() });
-        return result;
+        return window.fcLocalStore.handle({ action: 'listUsers' });
       }
 
       case 'setRoleAndApprove': {
@@ -3244,6 +3690,7 @@ window.runClientApi = async function(payload) {
         if (cohort) updates.cohort = String(cohort).trim();
         await fsClientOp(updateDoc(doc(db, 'users', targetId), updates));
         await window.fcLocalStore.handle(payload);
+        window.fcPendingQueue.remove('users', targetId);
         return { ok: true };
       }
 
@@ -3253,6 +3700,7 @@ window.runClientApi = async function(payload) {
         const { targetId, granted } = payload;
         await fsClientOp(updateDoc(doc(db, 'users', targetId), { granted: Boolean(granted) }));
         await window.fcLocalStore.handle(payload);
+        window.fcPendingQueue.remove('users', targetId);
         return { ok: true };
       }
 
@@ -3261,6 +3709,7 @@ window.runClientApi = async function(payload) {
         if (!userId) return { ok: false, error: '사용자 ID가 필요합니다.' };
         await fsClientOp(updateDoc(doc(db, 'users', userId), { photo: photo || '' }));
         await window.fcLocalStore.handle(payload);
+        window.fcPendingQueue.remove('users', userId);
         return { ok: true, photo: photo || '' };
       }
 
@@ -3475,6 +3924,7 @@ window.runClientApi = async function(payload) {
         await fsClientOp(setDoc(doc(db, 'users', id), newUser), 4500);
         window.fcLocalStore.mem.users[id] = newUser;
         window.fcLocalStore.save('users');
+        window.fcPendingQueue.remove('users', id);
         return { ok: true, user: sanitizeClientUser(newUser) };
       }
 
@@ -3533,6 +3983,8 @@ window.runClientApi = async function(payload) {
         }
 
         const updatedUser = await migrateClientUserInFirestore(targetId, newId, targetUser);
+        if (targetId !== newId) window.fcPendingQueue.remove('users', targetId);
+        window.fcPendingQueue.remove('users', updatedUser.id);
         return { ok: true, user: sanitizeAdminUser(updatedUser), oldId: targetId, newId: updatedUser.id };
       }
 
@@ -3576,6 +4028,7 @@ window.runClientApi = async function(payload) {
           }
           await fsClientOp(setDoc(doc(db, 'users', id), updates, { merge: true }), 4500);
           window.fcLocalStore.upsertById('users', 'id', u);
+          window.fcPendingQueue.remove('users', id);
           updatedIds.push(id);
         }
 
@@ -3595,6 +4048,7 @@ window.runClientApi = async function(payload) {
         const targetUser = userSnap.data();
         await fsClientOp(updateDoc(userRef, { pw: cleanPw, isSynced: true }), 4500);
         window.fcLocalStore.upsertById('users', 'id', { ...targetUser, id: targetId, pw: cleanPw, isSynced: true });
+        window.fcPendingQueue.remove('users', targetId);
         return { ok: true };
       }
 
@@ -3645,17 +4099,34 @@ window.runClientApi = async function(payload) {
         if (!entry.entryId) {
           entry.entryId = `entry_${entry.playerId}_${entry.type}_${entry.weekStartDate}_${Date.now()}`;
         }
-        entry.updatedAt = new Date().toISOString();
-        await fsClientOp(setDoc(doc(db, 'entries', entry.entryId), entry));
-        result = { ok: true, entryId: entry.entryId };
-        window.fcLocalStore.syncFromResponse(payload, result);
-        return result;
+        const key = `entries:${entry.entryId}`;
+        const prev = window.fcLocalStore.mem.entries[entry.entryId];
+        const prevDigest = prev ? computeClientContentDigest(prev) : '';
+        const nextDigest = computeClientContentDigest(entry);
+        const contentChanged = !prev || prevDigest !== nextDigest;
+        if (contentChanged || !entry.updatedAt) {
+          entry.updatedAt = new Date().toISOString();
+        }
+        window.fcLocalStore.mem.entries[entry.entryId] = { ...entry };
+        window.fcLocalStore.save('entries');
+
+        // 이전 저장 본문과 해시가 동일하고 대기열에도 없으면 불필요한 Firestore 쓰기 생략
+        if (!contentChanged && window.fcDigestStore.get(key) === nextDigest && !window.fcPendingQueue.has('entries', entry.entryId)) {
+          return { ok: true, entryId: entry.entryId, skippedNoop: true };
+        }
+
+        await fsClientOp(setDoc(doc(db, 'entries', entry.entryId), entry, { merge: true }));
+        window.fcDigestStore.set(key, nextDigest);
+        window.fcPendingQueue.remove('entries', entry.entryId);
+        return { ok: true, entryId: entry.entryId };
       }
 
       case 'deleteEntry': {
         const { entryId } = payload;
         await fsClientOp(deleteDoc(doc(db, 'entries', entryId)));
         await window.fcLocalStore.handle(payload);
+        window.fcDigestStore.del(`entries:${entryId}`);
+        window.fcPendingQueue.remove('entries', entryId);
         return { ok: true };
       }
 
@@ -3687,16 +4158,19 @@ window.runClientApi = async function(payload) {
           memo: memo || '',
           createdAt: new Date().toISOString()
         };
-        await fsClientOp(setDoc(doc(db, 'diaries', diaryId), diaryData));
         window.fcLocalStore.mem.diaries[diaryId] = diaryData;
         window.fcLocalStore.save('diaries');
+        await fsClientOp(setDoc(doc(db, 'diaries', diaryId), diaryData, { merge: true }));
+        window.fcDigestStore.set(`diaries:${diaryId}`, computeClientContentDigest(diaryData));
+        window.fcPendingQueue.remove('diaries', diaryId);
         return { ok: true, diaryId };
       }
 
       case 'updateDiaryMemo': {
         const { diaryId, memo } = payload;
-        await fsClientOp(updateDoc(doc(db, 'diaries', diaryId), { memo }));
         await window.fcLocalStore.handle(payload);
+        await fsClientOp(updateDoc(doc(db, 'diaries', diaryId), { memo }));
+        window.fcPendingQueue.remove('diaries', diaryId);
         return { ok: true };
       }
 
@@ -3704,6 +4178,8 @@ window.runClientApi = async function(payload) {
         const { diaryId } = payload;
         await fsClientOp(deleteDoc(doc(db, 'diaries', diaryId)));
         await window.fcLocalStore.handle(payload);
+        window.fcDigestStore.del(`diaries:${diaryId}`);
+        window.fcPendingQueue.remove('diaries', diaryId);
         return { ok: true };
       }
 
@@ -3734,11 +4210,22 @@ window.runClientApi = async function(payload) {
           match.matchId = `match_${match.playerId}_${match.matchDate}_${Date.now()}`;
         }
         match.id = match.matchId;
-        match.updatedAt = new Date().toISOString();
-        if (!match.createdAt) match.createdAt = new Date().toISOString();
-        await fsClientOp(setDoc(doc(db, 'matchEvaluations', match.matchId), match, { merge: true }));
-        window.fcLocalStore.mem.matches[match.matchId] = match;
+        const key = `matchEvaluations:${match.matchId}`;
+        const prev = window.fcLocalStore.mem.matches[match.matchId];
+        const prevDigest = prev ? computeClientContentDigest(prev) : '';
+        const nextDigest = computeClientContentDigest(match);
+        const contentChanged = !prev || prevDigest !== nextDigest;
+        if (contentChanged || !match.updatedAt) match.updatedAt = new Date().toISOString();
+        if (!match.createdAt) match.createdAt = prev?.createdAt || new Date().toISOString();
+        window.fcLocalStore.mem.matches[match.matchId] = { ...match };
         window.fcLocalStore.save('matches');
+
+        if (!contentChanged && window.fcDigestStore.get(key) === nextDigest && !window.fcPendingQueue.has('matchEvaluations', match.matchId)) {
+          return { ok: true, matchId: match.matchId, skippedNoop: true };
+        }
+        await fsClientOp(setDoc(doc(db, 'matchEvaluations', match.matchId), match, { merge: true }));
+        window.fcDigestStore.set(key, nextDigest);
+        window.fcPendingQueue.remove('matchEvaluations', match.matchId);
         return { ok: true, matchId: match.matchId };
       }
 
@@ -3746,6 +4233,8 @@ window.runClientApi = async function(payload) {
         const { matchId } = payload;
         await fsClientOp(deleteDoc(doc(db, 'matchEvaluations', matchId)));
         await window.fcLocalStore.handle(payload);
+        window.fcDigestStore.del(`matchEvaluations:${matchId}`);
+        window.fcPendingQueue.remove('matchEvaluations', matchId);
         return { ok: true };
       }
 
@@ -3753,11 +4242,13 @@ window.runClientApi = async function(payload) {
         const syncMeta = getBulkSyncMeta();
         const hasWarmCache = Object.keys(window.fcLocalStore.mem.users || {}).length > 0 &&
           Object.keys(window.fcLocalStore.mem.entries || {}).length > 0;
-        if (!payload.forceRefresh && hasWarmCache && Date.now() - (syncMeta.getAllDataAt || 0) < BULK_FS_SYNC_TTL_MS) {
+        const cooldownMs = hasWarmCache ? WARM_FS_SYNC_TTL_MS : COLD_FS_SYNC_TTL_MS;
+        if (!payload.forceRefresh && Date.now() - (syncMeta.getAllDataAt || 0) < cooldownMs) {
           return window.fcLocalStore.handle({ action: 'getAllData' });
         }
+        setBulkSyncMeta({ getAllDataAt: Date.now(), listUsersAt: Date.now() });
 
-        const matchesSnap = await fsClientOp(getDocs(query(collection(db, 'matchEvaluations'), limit(300))), 2600);
+        const matchesSnap = await fsClientOp(getDocs(query(collection(db, 'matchEvaluations'), limit(300))), 2800);
         const matches = [];
         matchesSnap.forEach(d => {
           const item = d.data();
@@ -3770,54 +4261,45 @@ window.runClientApi = async function(payload) {
         matches.sort((a, b) => new Date(b.matchDate || b.createdAt) - new Date(a.matchDate || a.createdAt));
         window.fcLocalStore.syncFromResponse(payload, { ok: true, matches });
 
-        // diaries는 699+건 전체 스캔 시 무료 읽기 한도를 급격히 소모하므로 로컬 캐시와 선수별 Firestore 조회(listDiary)로만 동기화
+        // diaries는 699+건 전체 스캔 시 무료 읽기 한도를 급격히 소모하므로 로컬/IndexedDB 캐시와 선수별 Firestore 조회(listDiary)로만 동기화
         const tasks = [
-          fsClientOp(getDocs(query(collection(db, 'users'), limit(250))), 2600),
-          fsClientOp(getDocs(query(collection(db, 'entries'), limit(500))), 2600),
-          fsClientOp(getDocs(query(collection(db, 'aiEvaluations'), limit(200))), 2600)
+          fsClientOp(getDocs(query(collection(db, 'users'), limit(250))), 2800),
+          fsClientOp(getDocs(query(collection(db, 'entries'), limit(500))), 2800),
+          fsClientOp(getDocs(query(collection(db, 'aiEvaluations'), limit(200))), 2800)
         ];
         const [usersSettled, entriesSettled, aiSettled] = await Promise.allSettled(tasks);
 
-        let users = Object.values(window.fcLocalStore.mem.users || {}).map(sanitizeClientUser);
         if (usersSettled && usersSettled.status === 'fulfilled') {
-          users = [];
+          const users = [];
           usersSettled.value.forEach(d => {
             const u = d.data();
-            if (u && u.id) {
-              window.fcLocalStore.mem.users[u.id] = { ...(window.fcLocalStore.mem.users[u.id] || {}), ...u };
-              users.push(sanitizeClientUser(u));
-            }
+            if (u && u.id) users.push(sanitizeClientUser(u));
           });
+          window.fcLocalStore.syncFromResponse(payload, { ok: true, users });
         }
 
-        let entries = Object.values(window.fcLocalStore.mem.entries || {});
         if (entriesSettled && entriesSettled.status === 'fulfilled') {
-          entries = [];
+          const entries = [];
           entriesSettled.value.forEach(d => {
             const item = d.data();
             if (item.weekStartDate) item.weekStartDate = formatDateLocal(item.weekStartDate);
             entries.push(item);
           });
+          window.fcLocalStore.syncFromResponse(payload, { ok: true, entries });
         }
 
-        let aiEvaluations = Object.values(window.fcLocalStore.mem.aiEvaluations || {});
         if (aiSettled && aiSettled.status === 'fulfilled') {
-          aiEvaluations = [];
+          const aiEvaluations = [];
           aiSettled.value.forEach(d => {
             const item = d.data();
             if (item && (item.evalId || d.id)) {
               aiEvaluations.push({ ...item, evalId: item.evalId || d.id });
             }
           });
-          aiEvaluations.sort((a, b) => new Date(b.updatedAt || b.publishedAt || b.generatedAt || 0) - new Date(a.updatedAt || a.publishedAt || a.generatedAt || 0));
+          window.fcLocalStore.syncFromResponse(payload, { ok: true, aiEvaluations });
         }
 
-        const diaries = Object.values(window.fcLocalStore.mem.diaries || {});
-
-        result = { ok: true, users, entries, matches, diaries, aiEvaluations };
-        window.fcLocalStore.syncFromResponse(payload, result);
-        setBulkSyncMeta({ getAllDataAt: Date.now(), listUsersAt: Date.now() });
-        return result;
+        return window.fcLocalStore.handle({ action: 'getAllData' });
       }
 
       case 'uploadFile': {
@@ -3860,9 +4342,10 @@ window.runClientApi = async function(payload) {
           adminReply: '',
           adminReplyDate: ''
         };
-        await fsClientOp(setDoc(doc(db, 'bugReports', reportId), reportData));
         window.fcLocalStore.mem.bugReports[reportId] = reportData;
         window.fcLocalStore.save('bugReports');
+        await fsClientOp(setDoc(doc(db, 'bugReports', reportId), reportData));
+        window.fcPendingQueue.remove('bugReports', reportId);
         return { ok: true, report: reportData };
       }
 
@@ -3901,6 +4384,7 @@ window.runClientApi = async function(payload) {
           status: adminReply ? 'replied' : 'pending'
         }));
         await window.fcLocalStore.handle(payload);
+        window.fcPendingQueue.remove('bugReports', reportId);
         return { ok: true, adminReply, adminReplyDate: dateStr };
       }
 
@@ -3914,6 +4398,7 @@ window.runClientApi = async function(payload) {
         if (type !== undefined) updates.type = type;
         await fsClientOp(setDoc(ref, updates, { merge: true }));
         await window.fcLocalStore.handle(payload);
+        window.fcPendingQueue.remove('entries', entryId);
         return { ok: true };
       }
 
@@ -3929,6 +4414,7 @@ window.runClientApi = async function(payload) {
         const promises = entryIds.map(id => fsClientOp(setDoc(doc(db, 'entries', id), updates, { merge: true })));
         await Promise.all(promises);
         await window.fcLocalStore.handle(payload);
+        entryIds.forEach(id => window.fcPendingQueue.remove('entries', id));
         return { ok: true, count: entryIds.length };
       }
 
@@ -3944,6 +4430,7 @@ window.runClientApi = async function(payload) {
         const promises = matchIds.map(id => fsClientOp(setDoc(doc(db, 'matchEvaluations', id), updates, { merge: true })));
         await Promise.all(promises);
         await window.fcLocalStore.handle(payload);
+        matchIds.forEach(id => window.fcPendingQueue.remove('matchEvaluations', id));
         return { ok: true, count: matchIds.length };
       }
 
@@ -3952,6 +4439,7 @@ window.runClientApi = async function(payload) {
         if (!reportId) return { ok: false, error: '제보 ID가 필요합니다.' };
         await fsClientOp(deleteDoc(doc(db, 'bugReports', reportId)));
         await window.fcLocalStore.handle(payload);
+        window.fcPendingQueue.remove('bugReports', reportId);
         return { ok: true };
       }
 
@@ -4068,9 +4556,11 @@ window.runClientApi = async function(payload) {
           updatedAt: nowIso,
           generatedAt: existing.generatedAt || ev.generatedAt || nowIso
         };
-        await fsClientOp(setDoc(doc(db, 'aiEvaluations', evalId), record, { merge: true }));
         window.fcLocalStore.mem.aiEvaluations[evalId] = record;
         window.fcLocalStore.save('aiEvaluations');
+        await fsClientOp(setDoc(doc(db, 'aiEvaluations', evalId), record, { merge: true }));
+        window.fcDigestStore.set(`aiEvaluations:${evalId}`, computeClientContentDigest(record));
+        window.fcPendingQueue.remove('aiEvaluations', evalId);
         return { ok: true, evaluation: record };
       }
 
@@ -4079,6 +4569,8 @@ window.runClientApi = async function(payload) {
         if (!evalId) return { ok: false, error: '삭제할 평가 ID가 필요합니다.' };
         await fsClientOp(deleteDoc(doc(db, 'aiEvaluations', evalId)));
         await window.fcLocalStore.handle(payload);
+        window.fcDigestStore.del(`aiEvaluations:${evalId}`);
+        window.fcPendingQueue.remove('aiEvaluations', evalId);
         return { ok: true };
       }
 
@@ -4108,15 +4600,98 @@ window.runClientApi = async function(payload) {
     }
     if (isQuotaOrTimeoutErr(err)) {
       window.fcQuotaBreaker.trip(err);
-      return window.fcLocalStore.handle(payload);
+      const fb = await window.fcLocalStore.handle(payload);
+      if (fb && fb.ok) {
+        enqueuePendingForPayload(payload, fb, err?.message || err?.code || 'QUOTA_OR_OFFLINE');
+      }
+      return fb;
     }
     const fallbackRes = await window.fcLocalStore.handle(payload);
-    if (fallbackRes && (fallbackRes.ok || fallbackRes.code === 'AUTH_REQUIRED')) return fallbackRes;
+    if (fallbackRes && (fallbackRes.ok || fallbackRes.code === 'AUTH_REQUIRED')) {
+      if (fallbackRes.ok) {
+        enqueuePendingForPayload(payload, fallbackRes, err?.message || err?.code || 'FALLBACK_QUEUE');
+      }
+      return fallbackRes;
+    }
     return { ok: false, error: err.message || '데이터베이스 처리 중 오류가 발생했습니다.' };
   }
 };
 window._firebaseInitialized = true;
 window.dispatchEvent(new CustomEvent('firebase-ready'));
+
+// 부팅 직후 브라우저 IndexedDB(대용량 오프라인 보관소)에서 원본 데이터/사진/미전송 대기열을 메모리로 병합 복원
+(async function hydrateFromIndexedDbOnBoot() {
+  try {
+    const idbData = await window.fcIdb.loadAll();
+    let changed = false;
+    ['users', 'entries', 'diaries', 'matches', 'bugReports', 'aiEvaluations'].forEach(col => {
+      const storedMap = idbData[col];
+      if (!storedMap || typeof storedMap !== 'object') return;
+      const idKey = getIdFieldForBucket(col);
+      Object.entries(storedMap).forEach(([k, item]) => {
+        if (!item || typeof item !== 'object') return;
+        const docId = String(item[idKey] || k || '').trim();
+        if (!docId) return;
+        const cur = window.fcLocalStore.mem[col][docId];
+        if (!cur) {
+          window.fcLocalStore.mem[col][docId] = { ...item, [idKey]: docId };
+          changed = true;
+        } else {
+          const curTs = cur.updatedAt ? new Date(cur.updatedAt).getTime() : 0;
+          const idbTs = item.updatedAt ? new Date(item.updatedAt).getTime() : 0;
+          // IndexedDB 쪽이 더 최신이거나, localStorage 5MB 제한으로 잘린 원본 사진(photo/photoUrl)을 보유한 경우 복원
+          const hasMissingPhoto =
+            (!cur.photo && item.photo) ||
+            (!cur.photoUrl && item.photoUrl) ||
+            (!cur.data && item.data);
+          if (idbTs > curTs) {
+            window.fcLocalStore.mem[col][docId] = { ...cur, ...item, [idKey]: docId };
+            changed = true;
+          } else if (hasMissingPhoto) {
+            window.fcLocalStore.mem[col][docId] = {
+              ...cur,
+              photo: cur.photo || item.photo || '',
+              photoUrl: cur.photoUrl || item.photoUrl || '',
+              data: cur.data || item.data || ''
+            };
+            changed = true;
+          }
+        }
+      });
+    });
+
+    if (idbData.pendingFirestore && typeof idbData.pendingFirestore === 'object') {
+      Object.entries(idbData.pendingFirestore).forEach(([k, item]) => {
+        if (item && item.col && item.docId && !window.fcPendingQueue.mem[k]) {
+          window.fcPendingQueue.mem[k] = item;
+          changed = true;
+        }
+      });
+    }
+    if (idbData.digests && typeof idbData.digests === 'object') {
+      Object.entries(idbData.digests).forEach(([k, dg]) => {
+        if (dg && !window.fcDigestStore.mem[k]) {
+          window.fcDigestStore.mem[k] = dg;
+        }
+      });
+    }
+    if (idbData.syncMeta && typeof idbData.syncMeta === 'object') {
+      _syncMetaMem = {
+        getAllDataAt: Math.max(_syncMetaMem.getAllDataAt || 0, idbData.syncMeta.getAllDataAt || 0),
+        listUsersAt: Math.max(_syncMetaMem.listUsersAt || 0, idbData.syncMeta.listUsersAt || 0)
+      };
+    }
+
+    window.fcIdb._hydrated = true;
+    if (changed) {
+      safeWriteLS(LS_KEYS.pendingFirestore, window.fcPendingQueue.mem);
+    }
+    window.dispatchEvent(new CustomEvent('idb-hydrated'));
+  } catch (e) {
+    window.fcIdb._hydrated = true;
+    console.warn('[IDB Hydrate Error]', e);
+  }
+})();
 </script>
 
 <script>
@@ -4237,8 +4812,10 @@ let currentPlayerId = null, currentPlayerName = null, sidebarMode = "cycle";
 let regPhotoData = "", pendingDiaryPhoto = null;
 let playersInfo = {}, diaryListCache = [], byTypeCache = null;
 let autoSaveTimer = null;
+let localBackupTimer = null;
 let isEntryDirty = false;
 let lastSavedEntrySnapshot = '';
+let lastCloudSavedDigest = '';
 let playerChart, coachChart, growthChart, analyticsRadarChart, analyticsLineChart;
 let reportData = null; 
 let analyticsMode = 'player'; 
@@ -4515,12 +5092,216 @@ const SERVER_REQUIRED_ACTIONS = new Set([
 const inFlightReadRequests = new Map();
 const clientReadCache = new Map();
 const CLIENT_READ_TTL_MS = 15000; // 단일 선수/목록 조회 15초 캐시
-const BULK_READ_TTL_MS = 120000; // getAllData / listUsers 2분 캐시 (불필요한 DB 반복 조회 차단)
+const BULK_READ_TTL_MS = 10 * 60 * 1000; // getAllData / listUsers 10분 쿨다운 (F5·반복 조회 방지)
 const BULK_READ_ACTIONS = new Set(['getAllData', 'listUsers']);
 const FULL_INVALIDATE_ACTIONS = new Set([
   'register', 'setRoleAndApprove', 'setPermission', 'deleteUser', 'adminUpdateUser',
   'adminBatchArchive', 'adminCreateUser', 'batchUpdateEntryMeta', 'batchUpdateMatchMeta'
 ]);
+
+window._lastServerSyncStatus = window._lastServerSyncStatus || null;
+window._rehydratedServerThisSession = window._rehydratedServerThisSession || false;
+
+function getEffectivePendingSummary() {
+  const clientCount = window.fcPendingQueue ? window.fcPendingQueue.count() : 0;
+  const srv = window._lastServerSyncStatus;
+  const srvCount = (srv && typeof srv.pendingCount === 'number') ? srv.pendingCount : 0;
+  const clientKeys = window.fcPendingQueue ? Object.keys(window.fcPendingQueue.mem || {}) : [];
+  const srvKeys = (srv && Array.isArray(srv.pendingKeys)) ? srv.pendingKeys : [];
+  const unionSet = new Set([...clientKeys, ...srvKeys]);
+  const totalCount = Math.max(clientCount, srvCount, unionSet.size);
+  const hasServer = activeBackendTier === 'pdp-local' || activeBackendTier === 'pdp-cloud' || (!isStaticHostOrigin() && srv !== null);
+  const breakerOpen = (window.fcQuotaBreaker && window.fcQuotaBreaker.isOpen()) || Boolean(srv && srv.circuitOpen);
+  const remainingSec = Math.max(
+    window.fcQuotaBreaker ? window.fcQuotaBreaker.remainingSec() : 0,
+    (srv && typeof srv.cooldownRemainingSec === 'number') ? srv.cooldownRemainingSec : 0
+  );
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  return { totalCount, clientCount, srvCount, hasServer, breakerOpen, remainingSec, offline };
+}
+
+function updateCloudSyncStatusUi() {
+  const btn = document.getElementById('cloudSyncStatusBadge');
+  const txt = document.getElementById('cloudSyncStatusText');
+  if (!btn || !txt) return;
+  const info = getEffectivePendingSummary();
+  const iconEl = btn.querySelector('i');
+  btn.classList.remove('sync-ok', 'sync-pending', 'sync-cooldown');
+
+  if (info.totalCount > 0) {
+    btn.classList.add('sync-pending');
+    if (iconEl) iconEl.className = 'fa fa-hdd';
+    const labelPrefix = info.hasServer ? '기기·서버 보관 중' : '기기 보관 중';
+    txt.textContent = `${labelPrefix} (${info.totalCount}건 대기)`;
+    btn.title = info.offline
+      ? '오프라인 상태입니다. 기기/서버에 안전 보관 중이며 연결 복구 시 자동 업로드됩니다. (클릭해 재전송 시도)'
+      : '할당량 보호 또는 로컬 백업 대기 항목이 있습니다. 클릭하면 대기 항목만 즉시 클라우드로 업로드합니다.';
+  } else if (info.breakerOpen || info.offline) {
+    btn.classList.add('sync-cooldown');
+    if (iconEl) iconEl.className = 'fa fa-shield-halved';
+    const min = Math.floor(info.remainingSec / 60);
+    const sec = info.remainingSec % 60;
+    const remainLabel = info.offline ? '오프라인' : `${min}:${String(sec).padStart(2, '0')}`;
+    txt.textContent = `할당량 보호 (${remainLabel})`;
+    btn.title = '클라우드 할당량 보호(10분 차단) 모드입니다. 저장 내용은 기기·서버에 안전하게 보관됩니다. 클릭하면 복구를 시도합니다.';
+  } else {
+    btn.classList.add('sync-ok');
+    if (iconEl) iconEl.className = 'fa fa-cloud';
+    txt.textContent = '클라우드 연동됨';
+    btn.title = '클라우드와 정상 동기화 상태입니다.';
+  }
+}
+window.updateCloudSyncStatusUi = updateCloudSyncStatusUi;
+
+async function rehydrateServerFromClientIfNeeded(syncStatus, forceSendPending = false) {
+  if (!syncStatus || activeBackendTier === 'direct') return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+  const serverEmpty = syncStatus.hasData === false;
+  const clientHasPending = Boolean(window.fcPendingQueue && window.fcPendingQueue.count() > 0);
+  if (!serverEmpty && !(forceSendPending && clientHasPending)) return null;
+
+  const storeMem = window.fcLocalStore && window.fcLocalStore.mem;
+  if (!storeMem) return null;
+  const clientHasData =
+    Object.keys(storeMem.users || {}).length > 0 ||
+    Object.keys(storeMem.entries || {}).length > 0 ||
+    Object.keys(storeMem.matches || {}).length > 0 ||
+    Object.keys(storeMem.diaries || {}).length > 0 ||
+    clientHasPending;
+  if (!clientHasData) return null;
+
+  if (serverEmpty && window._rehydratedServerThisSession && !clientHasPending) return null;
+  window._rehydratedServerThisSession = true;
+
+  const targetUrl = activeBackendTier === 'pdp-cloud'
+    ? `${CLOUD_BACKEND_URL}/rehydrateServerFromClient`
+    : (isStaticHostOrigin() ? `${SHARED_CLOUD_ORIGIN}/api/pdp/rehydrateServerFromClient` : '/api/pdp/rehydrateServerFromClient');
+
+  try {
+    const headers = { 'Content-Type': 'application/json', 'Accept': 'application/json' };
+    if (currentSessionToken) headers['X-PDP-Session'] = currentSessionToken;
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(`${targetUrl}?_t=${Date.now()}`, {
+      method: 'POST',
+      headers,
+      credentials: targetUrl.startsWith('/') ? 'same-origin' : 'omit',
+      body: JSON.stringify({
+        action: 'rehydrateServerFromClient',
+        users: storeMem.users,
+        entries: storeMem.entries,
+        diaries: storeMem.diaries,
+        matches: storeMem.matches,
+        bugReports: storeMem.bugReports,
+        aiEvaluations: storeMem.aiEvaluations,
+        pendingFirestore: window.fcPendingQueue ? window.fcPendingQueue.snapshot() : {}
+      }),
+      signal: controller.signal
+    });
+    clearTimeout(tid);
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (data && data.ok) {
+      window._lastServerSyncStatus = data;
+      // 서버가 client pending을 넘겨받아 즉시 flush까지 마쳤다면 클라이언트 대기열에서도 제거
+      if (typeof data.remaining === 'number' && data.remaining === 0 && window.fcPendingQueue) {
+        Object.keys(window.fcPendingQueue.mem).forEach(k => delete window.fcPendingQueue.mem[k]);
+        window.fcPendingQueue._persist();
+      }
+      updateCloudSyncStatusUi();
+      return data;
+    }
+  } catch (e) {
+    console.warn('[rehydrateServerFromClient]', e?.message || e);
+  }
+  return null;
+}
+
+async function flushAllPendingFirestore(force = false) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    updateCloudSyncStatusUi();
+    return { ok: false, offline: true };
+  }
+  let serverResult = null;
+  let clientResult = null;
+
+  // 1) Express 서버가 활성/접근 가능하면 먼저 클라이언트 오프라인 데이터·대기열을 서버에 병합 & 서버 대기열 플러시
+  if (!isStaticHostOrigin() || activeBackendTier === 'pdp-cloud' || activeBackendTier === 'pdp-local') {
+    const baseEp = activeBackendTier === 'pdp-cloud'
+      ? CLOUD_BACKEND_URL
+      : (isStaticHostOrigin() ? CLOUD_BACKEND_URL : '/api/pdp');
+    try {
+      const headers = { 'Content-Type': 'application/json', 'Accept': 'application/json' };
+      if (currentSessionToken) headers['X-PDP-Session'] = currentSessionToken;
+      // 먼저 현재 서버 syncStatus 확인
+      const statusRes = await fetch(`${baseEp}/getSyncStatus?_t=${Date.now()}`, {
+        method: 'POST',
+        headers,
+        credentials: baseEp.startsWith('/') ? 'same-origin' : 'omit',
+        body: JSON.stringify({ action: 'getSyncStatus' })
+      });
+      if (statusRes.ok) {
+        const statusData = await statusRes.json().catch(() => null);
+        if (statusData && statusData.ok) {
+          window._lastServerSyncStatus = statusData;
+          if (!activeBackendTier) activeBackendTier = baseEp.startsWith('/') ? 'pdp-local' : 'pdp-cloud';
+          // 서버가 비었거나 클라이언트에 오프라인 대기열이 있으면 서버로 복원 전송
+          if (statusData.hasData === false || (window.fcPendingQueue && window.fcPendingQueue.count() > 0)) {
+            await rehydrateServerFromClientIfNeeded(statusData, true);
+          }
+        }
+      }
+      // 서버 pendingFirestore 플러시 실행
+      if (force || (window._lastServerSyncStatus && window._lastServerSyncStatus.pendingCount > 0)) {
+        const flushRes = await fetch(`${baseEp}/flushPendingFirestore?_t=${Date.now()}`, {
+          method: 'POST',
+          headers,
+          credentials: baseEp.startsWith('/') ? 'same-origin' : 'omit',
+          body: JSON.stringify({ action: 'flushPendingFirestore', force })
+        });
+        if (flushRes.ok) {
+          serverResult = await flushRes.json().catch(() => null);
+          if (serverResult && serverResult.ok) {
+            window._lastServerSyncStatus = serverResult;
+            if (typeof serverResult.remaining === 'number' && serverResult.remaining === 0 && window.fcPendingQueue) {
+              Object.keys(window.fcPendingQueue.mem).forEach(k => delete window.fcPendingQueue.mem[k]);
+              window.fcPendingQueue._persist();
+            }
+          }
+        }
+      }
+    } catch (e) {
+      // 서버 미연결 시 아래 클라이언트 직접 복구 진행
+    }
+  }
+
+  // 2) 클라이언트 직접 대기열이 여전히 남아 있으면 Firestore로 타겟 업서트/삭제 실행
+  if (window.flushClientPendingFirestore && window.fcPendingQueue && window.fcPendingQueue.count() > 0) {
+    clientResult = await window.flushClientPendingFirestore(force);
+  }
+
+  updateCloudSyncStatusUi();
+  return { ok: true, serverResult, clientResult };
+}
+window.flushAllPendingFirestore = flushAllPendingFirestore;
+
+async function onCloudSyncBadgeClick() {
+  const before = getEffectivePendingSummary();
+  if (before.totalCount === 0 && !before.breakerOpen && !before.offline) {
+    uiToast('모든 데이터가 클라우드와 정상 동기화되어 있습니다.');
+    return;
+  }
+  uiToast('보관 중인 데이터를 클라우드로 재전송 시도 중입니다...', 'info');
+  await flushAllPendingFirestore(true);
+  const after = getEffectivePendingSummary();
+  if (after.totalCount === 0 && !after.breakerOpen) {
+    uiToast('대기 중이던 모든 항목이 클라우드로 업로드되었습니다.');
+  } else if (after.offline) {
+    uiToast('현재 오프라인 상태입니다. 기기·서버에 안전하게 보관 중입니다.', 'info');
+  } else {
+    uiToast(`클라우드 한도 보호 중입니다. (${after.totalCount}건 안전 보관 중)`, 'info');
+  }
+}
 
 function getEntrySnapshotStr(entry) {
   if (!entry) return '';
@@ -4545,9 +5326,13 @@ function getEntrySnapshotStr(entry) {
   }
 }
 
-function markEntryClean(entry) {
+function markEntryClean(entry, updateCloudDigest = true) {
   isEntryDirty = false;
-  lastSavedEntrySnapshot = getEntrySnapshotStr(entry || currentEntry);
+  const target = entry || currentEntry;
+  lastSavedEntrySnapshot = getEntrySnapshotStr(target);
+  if (updateCloudDigest && target && typeof window.computeClientContentDigest === 'function') {
+    lastCloudSavedDigest = window.computeClientContentDigest(target);
+  }
 }
 
 function markEntryDirtyIfChanged() {
@@ -4567,13 +5352,14 @@ async function api(payload, silent){
   const isAdminServerAction = SERVER_ONLY_ADMIN_ACTIONS.has(action);
   const isServerRequired = SERVER_REQUIRED_ACTIONS.has(action);
   const forceServer = isServerRequired || action === 'login';
+  const isLocalDraftSave = action === 'saveEntry' && payload.localOnly === true;
   const reqKey = isRead ? JSON.stringify(payload) : '';
 
-  // 단건 저장/삭제 시 전체 목록(getAllData/listUsers)까지 전부 비우지 않고 해당 도메인 캐시만 선택 무효화
-  if (isWrite || isServerRequired) {
+  // 단건 저장/삭제 시 전체 목록(getAllData/listUsers)까지 전부 비우지 않고 해당 도메인 캐시만 선택 무효화 (0.7초 로컬 임시백업은 무효화 생략)
+  if ((isWrite || isServerRequired) && !isLocalDraftSave) {
     if (FULL_INVALIDATE_ACTIONS.has(action)) {
       clientReadCache.clear();
-      setBulkSyncMeta({ getAllDataAt: 0, listUsersAt: 0 });
+      if (typeof setBulkSyncMeta === 'function') setBulkSyncMeta({ getAllDataAt: 0, listUsersAt: 0 });
     } else if (!AI_SERVER_ONLY_ACTIONS.has(action)) {
       for (const k of Array.from(clientReadCache.keys())) {
         try {
@@ -4585,7 +5371,6 @@ async function api(payload, silent){
           clientReadCache.delete(k);
         }
       }
-      // getAllData 캐시도 최신 로컬 스토어 변경사항을 반영할 수 있도록 무효화하되, listUsers는 유지
       for (const k of Array.from(clientReadCache.keys())) {
         if (k.includes('"getAllData"')) clientReadCache.delete(k);
       }
@@ -4613,6 +5398,12 @@ async function api(payload, silent){
     try {
       function finalizeSuccess(data) {
         postProcessData(data);
+        if (data && data.syncStatus) {
+          window._lastServerSyncStatus = data.syncStatus;
+          if (data.syncStatus.hasData === false && !window._rehydratedServerThisSession) {
+            rehydrateServerFromClientIfNeeded(data.syncStatus, true);
+          }
+        }
         if (window.fcLocalStore && data && data.ok) {
           window.fcLocalStore.syncFromResponse(payload, data);
         }
@@ -4622,6 +5413,7 @@ async function api(payload, silent){
         if (action === 'getAllData' && data && data.ok) {
           byTypeCache = data;
         }
+        updateCloudSyncStatusUi();
         return data;
       }
 
@@ -4634,6 +5426,9 @@ async function api(payload, silent){
             const fb = await window.fcLocalStore.handle(payload);
             if (fb && (fb.ok || fb.code === 'AUTH_REQUIRED')) {
               if (fb.ok) {
+                if (typeof window.enqueuePendingForPayload === 'function') {
+                  window.enqueuePendingForPayload(payload, fb, String(reason || 'LOCAL_FALLBACK'));
+                }
                 postProcessData(fb);
                 if (isRead && reqKey) {
                   clientReadCache.set(reqKey, { ts: Date.now(), data: JSON.parse(JSON.stringify(fb)) });
@@ -4642,12 +5437,14 @@ async function api(payload, silent){
                   byTypeCache = fb;
                 }
               }
+              updateCloudSyncStatusUi();
               return fb;
             }
           } catch (fbErr) {
             console.warn('[Fallback Error]', fbErr);
           }
         }
+        updateCloudSyncStatusUi();
         return null;
       }
 
@@ -4835,7 +5632,7 @@ async function api(payload, silent){
       directFallbackUntil = Date.now() + 15000;
 
       // 서킷 브레이커가 이미 열려 있으면 대기 없이 즉시 로컬 캐시 폴백 반환 (단 AI 작업 제외)
-      if (!isAiAction && window.fcQuotaBreaker && window.fcQuotaBreaker.isOpen()) {
+      if (!isAiAction && !isLocalDraftSave && window.fcQuotaBreaker && window.fcQuotaBreaker.isOpen()) {
         const fb = await fallbackToLocal('FIRESTORE_CIRCUIT_OPEN');
         if (fb) return fb;
       }
@@ -5119,6 +5916,10 @@ function setUser(user){
 }
 
 async function flushPendingSaves() {
+  if (localBackupTimer) {
+    clearTimeout(localBackupTimer);
+    localBackupTimer = null;
+  }
   if (autoSaveTimer) {
     clearTimeout(autoSaveTimer);
     autoSaveTimer = null;
@@ -5127,7 +5928,7 @@ async function flushPendingSaves() {
     const res = await api({ action:'saveEntry', entry: currentEntry, editedBy: currentUser.id }, true);
     if (res && res.ok) {
       currentEntry.entryId = res.entryId;
-      markEntryClean(currentEntry);
+      markEntryClean(currentEntry, true);
     }
   }
 }
@@ -5206,6 +6007,8 @@ function enterApp(){
 
   // Initialize and display Update Banner directly beneath top menu
   initUpdateBanner();
+  updateCloudSyncStatusUi();
+  setTimeout(() => { flushAllPendingFirestore(false); }, 1200);
 }
 
 async function checkApprovalStatus() {
@@ -5430,7 +6233,8 @@ async function createEntry(){
     currentEntry.dayStatus[d] = cats.map(()=>'normal'); 
   });
   currentMobileTab = 0; expandedAccordionDay = null;
-  markEntryClean(currentEntry);
+  markEntryClean(currentEntry, false);
+  lastCloudSavedDigest = '';
   isEntryDirty = true; // 새로 생성한 일지는 첫 저장이 필요함
   renderJournal();
 }
@@ -5601,7 +6405,8 @@ function updateDailyStatLocal(el, type) {
   
   calculateAverages();
   isEntryDirty = true;
-  drawPies(JOURNAL_TYPES[currentEntry.type].categories); 
+  drawPies(JOURNAL_TYPES[currentEntry.type].categories);
+  scheduleAutoSave();
 }
 
 function updateGoalLocal(el){
@@ -5618,6 +6423,7 @@ function updatePlayerQuestionLocal(el){
   if (currentEntry.playerQuestions[ci] === el.value) return;
   currentEntry.playerQuestions[ci] = el.value;
   isEntryDirty = true;
+  scheduleAutoSave();
 }
 function updateVideoLocal(el){
   const ci = parseInt(el.dataset.ci);
@@ -5625,16 +6431,19 @@ function updateVideoLocal(el){
   if (prevUrl === el.value) return;
   currentEntry.videos[ci] = { url: el.value };
   isEntryDirty = true;
+  scheduleAutoSave();
 }
 function updatePlayerCommentLocal(el){
   if (currentEntry.playerComment === el.value) return;
   currentEntry.playerComment = el.value;
   isEntryDirty = true;
+  scheduleAutoSave();
 }
 function updateCoachFeedbackLocal(el){
   if (currentEntry.coachFeedback === el.value) return;
   currentEntry.coachFeedback = el.value;
   isEntryDirty = true;
+  scheduleAutoSave();
 }
 
 async function uploadVideo(el){
@@ -5686,34 +6495,62 @@ function drawPies(cats){
 
 async function saveEntry(){
   if (!currentEntry) return;
+  clearTimeout(localBackupTimer);
   clearTimeout(autoSaveTimer);
+  localBackupTimer = null;
   autoSaveTimer = null;
   loading(true, '일지를 저장 중입니다...');
-  const res = await api({ action:'saveEntry', entry: currentEntry, editedBy: currentUser.id }, true);
+  const res = await api({ action:'saveEntry', entry: currentEntry, editedBy: currentUser.id, forceCloudSync: true }, true);
   loading(false);
   if (res.ok) {
     currentEntry.entryId = res.entryId;
-    markEntryClean(currentEntry);
-    uiToast('저장되었습니다.');
+    markEntryClean(currentEntry, true);
+    const pendingInfo = getEffectivePendingSummary();
+    uiToast(pendingInfo.totalCount > 0 ? '기기·서버에 안전 저장되었습니다. (클라우드 대기)' : '저장되었습니다.');
     loadArchive();
   }
   else await uiAlert('저장 실패: ' + res.error, '오류');
 }
 
 function scheduleAutoSave(){
-  // 실제 사용자가 값을 변경하지 않았으면(단순 포커스/블러/조회) 자동 저장 쓰기를 실행하지 않음
+  // 실제 사용자가 값을 변경하지 않았으면(단순 포커스/블러/조회/렌더링) 자동 저장 루프를 시작하지 않음
   if (!currentEntry || !isEntryDirty || !markEntryDirtyIfChanged()) return;
+
+  // 1단계(0.7초): 기기 IndexedDB·localStorage + Express 서버 백업만 즉시 수행 (Firestore 쓰기 안 함)
+  clearTimeout(localBackupTimer);
+  localBackupTimer = setTimeout(async () => {
+    localBackupTimer = null;
+    if (!currentEntry || !isEntryDirty) return;
+    if (!currentEntry.entryId && currentUser) {
+      currentEntry.entryId = `entry_${currentEntry.playerId}_${currentEntry.type}_${currentEntry.weekStartDate}_${Date.now()}`;
+    }
+    if (window.fcLocalStore && currentEntry.entryId) {
+      window.fcLocalStore.upsertById('entries', 'entryId', { ...currentEntry, updatedAt: new Date().toISOString() });
+    }
+    await api({ action:'saveEntry', entry: currentEntry, editedBy: currentUser ? currentUser.id : '', localOnly: true }, true);
+    updateCloudSyncStatusUi();
+  }, 700);
+
+  // 2단계(3초): 입력이 완전히 멈춘 뒤 이전 클라우드 저장 해시와 달라진 경우에만 Firestore 1회 쓰기
   clearTimeout(autoSaveTimer);
   autoSaveTimer = setTimeout(async () => {
     autoSaveTimer = null;
     if (!currentEntry || !isEntryDirty || !markEntryDirtyIfChanged()) return;
-    const res = await api({ action:'saveEntry', entry: currentEntry, editedBy: currentUser.id }, true);
+    const nextDigest = typeof window.computeClientContentDigest === 'function'
+      ? window.computeClientContentDigest(currentEntry)
+      : '';
+    if (nextDigest && lastCloudSavedDigest && nextDigest === lastCloudSavedDigest) {
+      markEntryClean(currentEntry, false);
+      return;
+    }
+    const res = await api({ action:'saveEntry', entry: currentEntry, editedBy: currentUser ? currentUser.id : '' }, true);
     if (res && res.ok) {
       currentEntry.entryId = res.entryId;
-      markEntryClean(currentEntry);
-      uiToast('자동저장되었습니다.');
+      markEntryClean(currentEntry, true);
+      const pendingInfo = getEffectivePendingSummary();
+      uiToast(pendingInfo.totalCount > 0 ? '기기·서버에 안전 보관되었습니다. (클라우드 대기)' : '자동저장되었습니다.');
     }
-  }, 2000);
+  }, 3000);
 }
 
 async function exportPNG(){
@@ -6183,7 +7020,7 @@ async function submitEditDiary(diaryId, date, photoUrl) {
 
 function handleDiaryPhoto(e){
   const file = e.target.files[0]; if (!file) return;
-  compressImage(file, 1400, 0.85, dataUrl => { pendingDiaryPhoto = dataUrl; const prev = document.getElementById('diaryPreview'); prev.src = dataUrl; prev.style.display='block'; });
+  compressImage(file, 1100, 0.78, dataUrl => { pendingDiaryPhoto = dataUrl; const prev = document.getElementById('diaryPreview'); prev.src = dataUrl; prev.style.display='block'; });
 }
 
 async function saveDiary(){
@@ -6721,7 +7558,7 @@ async function handleMatchPlayerPhoto(e) {
   if (!file) return;
   loading(true, '프로필 사진을 최적화 및 저장 중...');
   try {
-    const dataUrl = await compressImage(file, 400, 0.85);
+    const dataUrl = await compressImage(file, 400, 0.80);
     const res = await api({ action: 'uploadFile', base64: dataUrl, fileData: dataUrl, fileName: `profile_${Date.now()}.jpg`, fileType: 'image/jpeg' }, true);
     if (res.ok) {
       currentMatchPlayerPhoto = res.fileUrl;
@@ -7531,11 +8368,12 @@ function onBrandClick() {
 
 async function refreshCurrentCoachData() {
   if (!currentUser || currentUser.role !== 'coach') return;
-  loading(true, '최신 데이터를 불러오는 중...');
+  loading(true, '미전송 대기열 업로드 및 최신 데이터를 불러오는 중...');
   try {
     clientReadCache.clear();
   } catch (e) {}
-  const res = await api({ action: 'getAllData', requesterId: currentUser.id }, true);
+  await flushAllPendingFirestore(true);
+  const res = await api({ action: 'getAllData', requesterId: currentUser.id, forceRefresh: true }, true);
   loading(false);
   if (res && res.ok) {
     byTypeCache = res;
@@ -11800,6 +12638,15 @@ async function deleteBugReportAction(reportId) {
    ========================================================================== */
 const UPDATES = [
   {
+    id: 'v2.3.2',
+    date: '2026-12-30',
+    changes: [
+      'IndexedDB 대용량 오프라인 보관소·Express 서버 캐시·미전송 대기열(pendingFirestore) 3중 안전 저장 및 서버 재시작 시 자동 복원(rehydrate) 구축',
+      '할당량 소진/오프라인 시 10분 차단기 및 전체 스캔 없는 대기 항목 타겟 자동 복구 업로드, 상단 [기기·서버 보관 중 (N건 대기)] 상태 표시 도입',
+      'F5 새로고침 10분/90초 쿨다운, 콘텐츠 해시 중복 쓰기 방지, 0.7초 로컬·서버 백업 + 3초 클라우드 쓰기 2단계 자동저장 및 포토 자동 리사이징 최적화'
+    ]
+  },
+  {
     id: 'v2.3.1',
     date: '2026-12-30',
     changes: [
@@ -12114,6 +12961,50 @@ function hideUpdateBanner() {
   if (banner) banner.style.display = 'none';
   uiToast('공지 배너를 7일간 숨깁니다.');
 }
+
+// ============================================================================
+// 🔄 오프라인/할당량 복구 이벤트 (IndexedDB 하이드레이션 · 온라인 복귀 · 창 닫기 백업)
+// ============================================================================
+window.addEventListener('idb-hydrated', () => {
+  updateCloudSyncStatusUi();
+  if (currentUser) {
+    flushAllPendingFirestore(false);
+  }
+});
+
+window.addEventListener('online', () => {
+  updateCloudSyncStatusUi();
+  flushAllPendingFirestore(false);
+});
+
+window.addEventListener('offline', () => {
+  updateCloudSyncStatusUi();
+});
+
+window.addEventListener('beforeunload', () => {
+  try {
+    if (currentEntry && isEntryDirty && markEntryDirtyIfChanged()) {
+      if (!currentEntry.entryId && currentUser) {
+        currentEntry.entryId = `entry_${currentEntry.playerId}_${currentEntry.type}_${currentEntry.weekStartDate}_${Date.now()}`;
+      }
+      if (window.fcLocalStore && currentEntry.entryId) {
+        currentEntry.updatedAt = new Date().toISOString();
+        window.fcLocalStore.upsertById('entries', 'entryId', { ...currentEntry });
+        if (window.fcPendingQueue) {
+          window.fcPendingQueue.enqueue('entries', currentEntry.entryId, 'upsert', 'BEFOREUNLOAD_BACKUP');
+        }
+      }
+    }
+  } catch (e) {}
+});
+
+setInterval(() => {
+  updateCloudSyncStatusUi();
+  const info = getEffectivePendingSummary();
+  if (info.totalCount > 0 && !info.offline && !info.breakerOpen) {
+    flushAllPendingFirestore(false);
+  }
+}, 45 * 1000);
 </script>
 </body>
 </html>
